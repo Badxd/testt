@@ -10,12 +10,14 @@ USER deno
 COPY --chown=deno:deno . .
 RUN deno cache main.ts
 
-ENV PORT=8000 \
-    HOST=0.0.0.0 \
+# PORT is injected by Heroku at runtime -- do not hardcode it.
+# HOST must be 0.0.0.0 so Heroku's router can reach the dyno.
+ENV HOST=0.0.0.0 \
     TRUST_PROXY=1 \
     MEDIA_CACHE_DIR=/data/media-cache
 
-EXPOSE 8000
+# Heroku ignores EXPOSE but keep it for local docker-compose.
+EXPOSE ${PORT:-8000}
 VOLUME ["/data"]
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \

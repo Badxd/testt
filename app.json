@@ -1,0 +1,93 @@
+{
+  "name": "YTAPIBADX",
+  "description": "YouTube Music API with Innertube self-hosted provider, Telegram bot, and multi-source audio/video download.",
+  "keywords": ["youtube", "music", "telegram", "deno", "api"],
+  "repository": "https://github.com/YOUR_USERNAME/YTAPIBADX",
+  "stack": "container",
+
+  "env": {
+    "MONGODB_URI": {
+      "description": "MongoDB connection string. Free tier: https://mongodb.com/atlas",
+      "required": true
+    },
+    "TELEGRAM_BOT_TOKEN": {
+      "description": "Cache bot token from @BotFather. Uploads media to cache channel.",
+      "required": true
+    },
+    "TELEGRAM_OUTPUT_BOT_TOKEN": {
+      "description": "User-facing bot token from @BotFather. Handles /start, search, /song commands.",
+      "required": true
+    },
+    "TELEGRAM_CACHE_CHANNEL_ID": {
+      "description": "Channel ID where both bots are admins. Used to cache downloaded media (e.g. -1001234567890).",
+      "required": true
+    },
+    "OWNER_ID": {
+      "description": "Your Telegram user ID (get it from @userinfobot). Comma-separated for multiple owners.",
+      "required": true
+    },
+    "KEY_ENC_SECRET": {
+      "description": "32-byte hex secret for encrypting API keys in DB. Generate: openssl rand -hex 32",
+      "generator": "secret",
+      "required": true
+    },
+    "API_BASE_URL": {
+      "description": "Full public URL of this app (e.g. https://your-app.herokuapp.com). Used in bot messages.",
+      "required": true,
+      "value": ""
+    },
+    "TRUST_PROXY": {
+      "description": "Set to 1 — Heroku router adds X-Forwarded-For. Required for correct rate limiting.",
+      "value": "1",
+      "required": true
+    },
+    "TEAMINFLEX_API_KEY": {
+      "description": "Optional. TeamInflex API key for extra audio/video source. Leave blank to skip.",
+      "required": false
+    },
+    "ALONEMUSIC_API_KEY": {
+      "description": "Optional. AloneMusic API key for extra audio/video source. Leave blank to skip.",
+      "required": false
+    },
+    "ANANYAXMUSIC_API_KEY": {
+      "description": "Optional. AnanyaXMusic API key for audio. Leave blank to skip.",
+      "required": false
+    },
+    "TELEGRAM_API_ID": {
+      "description": "Optional. From https://my.telegram.org — enables MTProto for files > 50 MB.",
+      "required": false
+    },
+    "TELEGRAM_API_HASH": {
+      "description": "Optional. From https://my.telegram.org — enables MTProto for files > 50 MB.",
+      "required": false
+    },
+    "MEDIA_CACHE_MAX_MB": {
+      "description": "Max disk cache size in MB. Heroku ephemeral filesystem resets on dyno restart — keep this low or use 0.",
+      "value": "256",
+      "required": false
+    },
+    "RAM_CACHE_MB": {
+      "description": "RAM cache size in MB for small audio files.",
+      "value": "64",
+      "required": false
+    },
+    "DAILY_LIMIT": {
+      "description": "Max downloads per API key per day. 0 = unlimited.",
+      "value": "500",
+      "required": false
+    }
+  },
+
+  "formation": {
+    "web": {
+      "quantity": 1,
+      "size": "basic"
+    }
+  },
+
+  "addons": [],
+
+  "buildpacks": [],
+
+  "success_url": "/health"
+}
