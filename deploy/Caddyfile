@@ -1,0 +1,15 @@
+# DOMAIN comes from .env (e.g. api.example.com). Caddy gets and renews the HTTPS certificate itself.
+# No domain yet? Set DOMAIN=:80 in .env to serve plain HTTP on the server's IP.
+{$DOMAIN:localhost} {
+	# flush_interval -1 = send audio/video to the client while it downloads (no buffering).
+	reverse_proxy app:8000 {
+		flush_interval -1
+	}
+
+	# The app already compresses its responses, so no "encode" here.
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		Strict-Transport-Security "max-age=31536000"
+	}
+}

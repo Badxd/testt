@@ -1,0 +1,20 @@
+{
+  "name": "@kirazul/zefron-api",
+  "version": "3.1.0",
+  "exports": "./main.ts",
+  "tasks": {
+    "start": "deno run -A main.ts",
+    "start:local": "deno task start",
+    "dev": "deno run -A --watch main.ts"
+  },
+  "compilerOptions": {
+    "strict": true
+  },
+  "nodeModulesDir": "auto",
+  "imports": {
+    "mongodb": "npm:mongodb@^7.7.0",
+    "telegram": "npm:telegram@^2.26.0",
+    "telegram/": "npm:/telegram@^2.26.0/",
+    "big-integer": "npm:big-integer@^1.6.52"
+  }
+}

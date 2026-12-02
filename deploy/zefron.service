@@ -1,0 +1,27 @@
+# Alternative to Docker: run Deno directly under systemd.
+#   sudo useradd -r -m -d /opt/zefron zefron
+#   sudo cp -r . /opt/zefron/app && sudo chown -R zefron: /opt/zefron
+#   sudo cp deploy/zefron.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now zefron
+# Put Caddy or nginx in front and keep TRUST_PROXY=1 and HOST=127.0.0.1 in .env.
+[Unit]
+Description=Zefron API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=zefron
+WorkingDirectory=/opt/zefron/app
+EnvironmentFile=/opt/zefron/app/.env
+Environment=MEDIA_CACHE_DIR=/opt/zefron/cache
+ExecStart=/usr/local/bin/deno run -A main.ts
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

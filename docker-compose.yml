@@ -1,0 +1,47 @@
+# Zefron API on a VPS:  Caddy (automatic HTTPS) -> app (Deno)
+# Run exactly ONE app instance: usage counters live in memory and are saved to MongoDB.
+services:
+  app:
+    build: .
+    container_name: zefron-app
+    restart: unless-stopped
+    env_file: .env
+    # Only reachable from the VPS itself (curl 127.0.0.1:8000/health) and from Caddy.
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - zefron-data:/data
+    mem_limit: 1g
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  caddy:
+    image: caddy:2
+    container_name: zefron-caddy
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  zefron-data:
+  caddy-data:
+  caddy-config:
