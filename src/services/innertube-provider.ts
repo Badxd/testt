@@ -334,6 +334,54 @@ export async function getInnertubeStream(
   return getStreamWeb(videoId, type, signal);
 }
 
+/**
+ * Returns a verified Response ready for streaming.
+ *
+ * YouTube stream URLs reject plain HEAD / GET without a Range header and
+ * the right User-Agent. We fetch with `Range: bytes=0-` so YouTube returns
+ * 206 Partial Content -- which usable() accepts -- and the body streams fine.
+ */
+export async function openInnertubeResponse(
+  videoId: string,
+  type: MediaType,
+  signal: AbortSignal,
+): Promise<{ response: Response; title: string } | null> {
+  const stream = await getInnertubeStream(videoId, type, signal);
+  if (!stream) return null;
+
+  try {
+    const res = await fetch(stream.url, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
+        "Range": "bytes=0-",           // ← forces 206, bypasses YouTube 403
+        "Accept": "*/*",
+        "Referer": "https://www.youtube.com/",
+        "Origin": "https://www.youtube.com",
+      },
+      signal,
+    });
+
+    // 200 or 206 both fine
+    if (!res.ok && res.status !== 206) {
+      console.warn(`[innertube] stream fetch failed: HTTP ${res.status}`);
+      await res.body?.cancel();
+      return null;
+    }
+
+    const ct = (res.headers.get("content-type") || "").toLowerCase();
+    // reject HLS/DASH manifests
+    if (ct.includes("mpegurl") || ct.includes("hls") || ct.includes("html") || ct.includes("json")) {
+      await res.body?.cancel();
+      return null;
+    }
+
+    return { response: res, title: stream.title };
+  } catch (err) {
+    console.warn("[innertube] stream open error:", String(err).slice(0, 80));
+    return null;
+  }
+}
+
 // Export token status for /health endpoint
 export function getInnertubeStatus() {
   return {

@@ -13,7 +13,7 @@
  */
 import { getDb } from "./db.ts";
 import { mtDownloadStream, mtprotoEnabled, mtUpload } from "./mtproto.ts";
-import { getInnertubeStream, getInnertubeStatus } from "./innertube-provider.ts";
+import { getInnertubeStatus, openInnertubeResponse } from "./innertube-provider.ts";
 
 export type MediaType = "audio" | "video";
 
@@ -238,18 +238,8 @@ const PROVIDERS: Provider[] = [
     name: "innertube-android",
     enabled: true,
     types: ["audio", "video"],
-    async open(id: string, type: MediaType, signal: AbortSignal) {
-      const stream = await getInnertubeStream(id, type, signal);
-      if (!stream) return null;
-      const res = await fetchHeaders(
-        stream.url,
-        { headers: { "User-Agent": UA } },
-        RACE_TIMEOUT_MS,
-        signal,
-      );
-      if (!usable(res)) { await res.body?.cancel(); return null; }
-      return { response: res, title: stream.title };
-    },
+    open: (id: string, type: MediaType, signal: AbortSignal) =>
+      openInnertubeResponse(id, type, signal),
   },
 
   // ── Third-party APIs (raced in parallel alongside innertube) ──
