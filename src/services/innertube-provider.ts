@@ -15,13 +15,17 @@ export type MediaType = "audio" | "video";
 
 // ─── yt-dlp subprocess ────────────────────────────────────────────────────────
 
+// Allow overriding binary path via env — needed for Heroku where yt-dlp
+// is downloaded to /tmp at startup (YTDLP_PATH=/tmp/yt-dlp)
+const YTDLP_BIN = Deno.env.get("YTDLP_PATH") ?? "yt-dlp";
+
 // Check once at startup if yt-dlp is available
 let ytdlpAvailable: boolean | null = null;
 
 async function checkYtdlp(): Promise<boolean> {
   if (ytdlpAvailable !== null) return ytdlpAvailable;
   try {
-    const cmd = new Deno.Command("yt-dlp", { args: ["--version"], stdout: "piped", stderr: "null" });
+    const cmd = new Deno.Command(YTDLP_BIN, { args: ["--version"], stdout: "piped", stderr: "null" });
     const { code } = await cmd.output();
     ytdlpAvailable = code === 0;
   } catch {
@@ -64,7 +68,7 @@ async function getStreamYtdlp(
       "--extractor-args", "youtube:player_client=ios,tv,mweb,web",
     ];
 
-    const cmd = new Deno.Command("yt-dlp", {
+    const cmd = new Deno.Command(YTDLP_BIN, {
       args,
       stdout: "piped",
       stderr: "piped",

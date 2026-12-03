@@ -1,9 +1,11 @@
+
 {
   "name": "workspace",
   "version": "1.0.0",
   "description": "Zefron API - API-key audio/video downloads, YouTube Music search and lyrics",
   "main": "index.js",
   "scripts": {
+    "start": "deno run --allow-net --allow-env --allow-read --allow-write main.ts",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],
