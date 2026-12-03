@@ -1,236 +1,233 @@
 /**
- * Self-hosted YouTube provider — multi-client Innertube.
+ * Self-hosted YouTube provider.
  *
- * Client priority (most reliable first):
- *   1. TV Embedded  — never blocked, no token, no cookies ever
- *   2. iOS          — trusted mobile client, clean streams
- *   3. Android      — fallback
+ * Priority:
+ *   1. yt-dlp subprocess  — always updated, most reliable, no cookies needed
+ *   2. Piped API          — open-source frontend, no cookies, no token
+ *   3. Invidious API      — open-source frontend, no cookies, no token
  *
- * No cookies. No proxy. No PO token needed.
+ * Install yt-dlp on server:
+ *   curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp \
+ *        -o /usr/local/bin/yt-dlp && chmod +x /usr/local/bin/yt-dlp
  */
 
 export type MediaType = "audio" | "video";
 
-const PLAYER_URL = "https://www.youtube.com/youtubei/v1/player";
+// ─── yt-dlp subprocess ────────────────────────────────────────────────────────
 
-// ─── Client definitions ───────────────────────────────────────────────────────
+// Check once at startup if yt-dlp is available
+let ytdlpAvailable: boolean | null = null;
 
-const CLIENTS = {
-  /**
-   * TV Embedded client — YouTube never applies bot-detection here.
-   * Used by smart TVs and game consoles. Streams are always direct URLs.
-   * clientName=85, no API key required.
-   */
-  tvEmbedded: {
-    headers: {
-      "User-Agent": "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/6.0 TV Safari/538.1",
-      "Content-Type": "application/json",
-      "Accept-Language": "en-US,en;q=0.9",
-    },
-    body: (videoId: string) => ({
-      context: {
-        client: {
-          clientName: "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-          clientVersion: "2.0",
-          hl: "en",
-          gl: "US",
-        },
-        thirdParty: {
-          embedUrl: "https://www.youtube.com/",
-        },
-      },
-      videoId,
-    }),
-    urlSuffix: "?prettyPrint=false",
-  },
-
-  /**
-   * iOS client — trusted, clean audio/video streams, no bot-check.
-   * clientName=5
-   */
-  ios: {
-    headers: {
-      "User-Agent": "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)",
-      "X-YouTube-Client-Name": "5",
-      "X-YouTube-Client-Version": "19.29.1",
-      "Content-Type": "application/json",
-      "Accept-Language": "en-US,en;q=0.9",
-    },
-    body: (videoId: string) => ({
-      context: {
-        client: {
-          clientName: "IOS",
-          clientVersion: "19.29.1",
-          deviceModel: "iPhone16,2",
-          hl: "en",
-          gl: "US",
-          userAgent: "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)",
-        },
-      },
-      videoId,
-      params: "2AMBCgIQBg==",
-    }),
-    urlSuffix: "?key=AIzaSyB-63vPrdThhKuerbB2N_l7Kwwcxj6yUAc&prettyPrint=false",
-  },
-
-  /**
-   * Android client — fallback, sometimes flagged but still works.
-   * clientName=3
-   */
-  android: {
-    headers: {
-      "User-Agent": "com.google.android.youtube/19.44.38 (Linux; U; Android 14; en_US; sdk_gphone64_x86_64) gzip",
-      "X-YouTube-Client-Name": "3",
-      "X-YouTube-Client-Version": "19.44.38",
-      "Content-Type": "application/json",
-      "Accept-Language": "en-US,en;q=0.9",
-    },
-    body: (videoId: string) => ({
-      context: {
-        client: {
-          clientName: "ANDROID",
-          clientVersion: "19.44.38",
-          androidSdkVersion: 34,
-          hl: "en",
-          gl: "US",
-          userAgent: "com.google.android.youtube/19.44.38 (Linux; U; Android 14) gzip",
-        },
-      },
-      videoId,
-      params: "2AMBCgIQBg==",
-    }),
-    urlSuffix: "?key=AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w&prettyPrint=false",
-  },
-} as const;
-
-type ClientName = keyof typeof CLIENTS;
-
-// ─── Shared types ─────────────────────────────────────────────────────────────
-
-interface StreamFormat {
-  url?: string;
-  signatureCipher?: string;
-  mimeType?: string;
-  bitrate?: number;
-  contentLength?: string;
-  quality?: string;
-  audioQuality?: string;
-  fps?: number;
-  width?: number;
-  height?: number;
-}
-
-interface PlayerResponse {
-  playabilityStatus?: { status: string; reason?: string };
-  streamingData?: {
-    adaptiveFormats?: StreamFormat[];
-    formats?: StreamFormat[];
-    expiresInSeconds?: string;
-  };
-  videoDetails?: { title?: string; videoId?: string; lengthSeconds?: string };
-}
-
-// ─── Helpers ──────────────────────────────────────────────────────────────────
-
-function pickBestAudio(formats: StreamFormat[]): StreamFormat | null {
-  const audio = formats.filter((f) => f.mimeType?.startsWith("audio/") && f.url);
-  if (!audio.length) return null;
-  return audio.reduce((a, b) => ((b.bitrate ?? 0) > (a.bitrate ?? 0) ? b : a));
-}
-
-function pickBestVideo(formats: StreamFormat[]): StreamFormat | null {
-  const video = formats.filter((f) => f.mimeType?.startsWith("video/") && f.url);
-  if (!video.length) return null;
-  return video.reduce((a, b) => ((b.bitrate ?? 0) > (a.bitrate ?? 0) ? b : a));
-}
-
-function extractStream(
-  data: PlayerResponse,
-  type: MediaType,
-  clientName: ClientName,
-): { url: string; contentType: string; title: string } | null {
-  const status = data?.playabilityStatus?.status;
-  if (status !== "OK") {
-    console.warn(`[innertube/${clientName}] status=${status}`, data?.playabilityStatus?.reason ?? "");
-    return null;
+async function checkYtdlp(): Promise<boolean> {
+  if (ytdlpAvailable !== null) return ytdlpAvailable;
+  try {
+    const cmd = new Deno.Command("yt-dlp", { args: ["--version"], stdout: "piped", stderr: "null" });
+    const { code } = await cmd.output();
+    ytdlpAvailable = code === 0;
+  } catch {
+    ytdlpAvailable = false;
   }
-
-  const adaptive = data.streamingData?.adaptiveFormats ?? [];
-  const progressive = data.streamingData?.formats ?? [];
-  const all = [...adaptive, ...progressive];
-
-  const format = type === "audio"
-    ? pickBestAudio(all)
-    : (pickBestVideo(progressive) ?? pickBestVideo(adaptive));
-
-  if (!format?.url) {
-    console.warn(`[innertube/${clientName}] no direct URL in formats (signatureCipher present: ${!!format?.signatureCipher})`);
-    return null;
-  }
-
-  return {
-    url: format.url,
-    contentType: (format.mimeType ?? "").split(";")[0] || (type === "audio" ? "audio/mp4" : "video/mp4"),
-    title: data.videoDetails?.title ?? "",
-  };
+  if (!ytdlpAvailable) console.warn("[innertube] yt-dlp not found -- falling back to Piped/Invidious");
+  else console.log("[innertube] yt-dlp available");
+  return ytdlpAvailable;
 }
 
-// ─── Single client fetch ──────────────────────────────────────────────────────
+// warm up check at import time
+void checkYtdlp();
 
-async function fetchClient(
-  clientName: ClientName,
+async function getStreamYtdlp(
   videoId: string,
   type: MediaType,
   signal?: AbortSignal,
 ): Promise<{ url: string; contentType: string; title: string } | null> {
-  const client = CLIENTS[clientName];
+  if (!(await checkYtdlp())) return null;
+
   try {
-    const res = await fetch(`${PLAYER_URL}${client.urlSuffix}`, {
-      method: "POST",
-      headers: client.headers,
-      body: JSON.stringify(client.body(videoId)),
+    // format selector:
+    //   audio → bestaudio, prefer m4a (direct URL, no ffmpeg needed)
+    //   video → best progressive (has audio+video in one stream)
+    const format = type === "audio"
+      ? "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio"
+      : "best[ext=mp4]/best";
+
+    const args = [
+      `https://www.youtube.com/watch?v=${videoId}`,
+      "-f", format,
+      "--get-url",          // just print the direct URL
+      "--get-title",        // print title too
+      "--no-playlist",
+      "--no-warnings",
+      "--quiet",
+      // Android client -- most reliable for direct URLs
+      "--extractor-args", "youtube:player_client=android,web",
+    ];
+
+    const cmd = new Deno.Command("yt-dlp", {
+      args,
+      stdout: "piped",
+      stderr: "piped",
       signal,
     });
 
-    if (!res.ok) {
-      console.warn(`[innertube/${clientName}] HTTP ${res.status}`);
-      await res.body?.cancel();
+    const { code, stdout, stderr } = await cmd.output();
+
+    if (code !== 0) {
+      const errText = new TextDecoder().decode(stderr).slice(0, 200);
+      console.warn("[innertube/ytdlp] exit", code, errText);
       return null;
     }
 
-    const data: PlayerResponse = await res.json();
-    return extractStream(data, type, clientName);
+    const lines = new TextDecoder().decode(stdout).trim().split("\n");
+    // yt-dlp with --get-title --get-url prints: title\nurl
+    const url = lines[lines.length - 1].trim();
+    const title = lines.length > 1 ? lines[0].trim() : "";
+
+    if (!url.startsWith("http")) {
+      console.warn("[innertube/ytdlp] unexpected output:", url.slice(0, 100));
+      return null;
+    }
+
+    console.log(`[innertube/ytdlp] ok: ${title.slice(0, 50)}`);
+    return {
+      url,
+      contentType: type === "audio" ? "audio/mp4" : "video/mp4",
+      title,
+    };
   } catch (err) {
-    console.warn(`[innertube/${clientName}] error:`, String(err).slice(0, 100));
+    console.warn("[innertube/ytdlp] error:", String(err).slice(0, 100));
     return null;
   }
 }
 
-// ─── Combined: TV → iOS → Android ────────────────────────────────────────────
+// ─── Piped API ────────────────────────────────────────────────────────────────
+
+const PIPED_INSTANCES = [
+  "https://pipedapi.kavin.rocks",
+  "https://piped-api.garudalinux.org",
+  "https://api.piped.yt",
+  "https://pipedapi.adminforge.de",
+];
+
+async function getStreamPiped(
+  videoId: string,
+  type: MediaType,
+  signal?: AbortSignal,
+): Promise<{ url: string; contentType: string; title: string } | null> {
+  for (const instance of PIPED_INSTANCES) {
+    try {
+      const res = await fetch(`${instance}/streams/${videoId}`, {
+        headers: { "Accept": "application/json" },
+        signal: signal ?? AbortSignal.timeout(8_000),
+      });
+
+      if (!res.ok) { await res.body?.cancel(); continue; }
+
+      const data = await res.json();
+      const title: string = data?.title ?? "";
+
+      if (type === "audio") {
+        const streams: Array<{ url: string; mimeType: string; bitrate: number }> =
+          data?.audioStreams ?? [];
+        if (!streams.length) continue;
+        const best = streams.reduce((a, b) => (b.bitrate > a.bitrate ? b : a));
+        console.log(`[innertube/piped] ok via ${instance}`);
+        return { url: best.url, contentType: best.mimeType.split(";")[0] || "audio/mp4", title };
+      } else {
+        const streams: Array<{ url: string; mimeType: string; bitrate: number; videoOnly: boolean }> =
+          data?.videoStreams ?? [];
+        // prefer non-videoOnly (has audio too)
+        const progressive = streams.filter((s) => !s.videoOnly && s.url);
+        const pool = progressive.length ? progressive : streams.filter((s) => s.url);
+        if (!pool.length) continue;
+        const best = pool.reduce((a, b) => (b.bitrate > a.bitrate ? b : a));
+        console.log(`[innertube/piped] ok via ${instance}`);
+        return { url: best.url, contentType: best.mimeType.split(";")[0] || "video/mp4", title };
+      }
+    } catch (err) {
+      console.warn(`[innertube/piped] ${instance} failed:`, String(err).slice(0, 60));
+    }
+  }
+  return null;
+}
+
+// ─── Invidious API ────────────────────────────────────────────────────────────
+
+const INVIDIOUS_INSTANCES = [
+  "https://invidious.snopyta.org",
+  "https://invidious.kavin.rocks",
+  "https://y.com.sb",
+  "https://vid.puffyan.us",
+  "https://invidious.adminforge.de",
+];
+
+async function getStreamInvidious(
+  videoId: string,
+  type: MediaType,
+  signal?: AbortSignal,
+): Promise<{ url: string; contentType: string; title: string } | null> {
+  for (const instance of INVIDIOUS_INSTANCES) {
+    try {
+      const res = await fetch(`${instance}/api/v1/videos/${videoId}?fields=title,adaptiveFormats,formatStreams`, {
+        headers: { "Accept": "application/json" },
+        signal: signal ?? AbortSignal.timeout(8_000),
+      });
+
+      if (!res.ok) { await res.body?.cancel(); continue; }
+
+      const data = await res.json();
+      const title: string = data?.title ?? "";
+
+      const adaptive: Array<{ url: string; type: string; bitrate: string; encoding: string }> =
+        data?.adaptiveFormats ?? [];
+      const progressive: Array<{ url: string; type: string }> =
+        data?.formatStreams ?? [];
+
+      if (type === "audio") {
+        const audio = adaptive.filter((f) => f.type?.startsWith("audio/") && f.url);
+        if (!audio.length) continue;
+        const best = audio.reduce((a, b) =>
+          parseInt(b.bitrate) > parseInt(a.bitrate) ? b : a
+        );
+        console.log(`[innertube/invidious] ok via ${instance}`);
+        return { url: best.url, contentType: best.type.split(";")[0] || "audio/mp4", title };
+      } else {
+        const pool = progressive.filter((f) => f.url);
+        if (!pool.length) continue;
+        console.log(`[innertube/invidious] ok via ${instance}`);
+        return { url: pool[0].url, contentType: pool[0].type.split(";")[0] || "video/mp4", title };
+      }
+    } catch (err) {
+      console.warn(`[innertube/invidious] ${instance} failed:`, String(err).slice(0, 60));
+    }
+  }
+  return null;
+}
+
+// ─── Combined: yt-dlp → Piped → Invidious ────────────────────────────────────
 
 export async function getInnertubeStream(
   videoId: string,
   type: MediaType,
   signal?: AbortSignal,
 ): Promise<{ url: string; contentType: string; title: string } | null> {
-  for (const client of ["tvEmbedded", "ios", "android"] as ClientName[]) {
-    const result = await fetchClient(client, videoId, type, signal);
-    if (result) {
-      console.log(`[innertube] success via ${client}`);
-      return result;
-    }
-  }
-  console.warn("[innertube] all clients failed for", videoId);
+  // 1. yt-dlp -- best, always works if installed
+  const ytdlp = await getStreamYtdlp(videoId, type, signal);
+  if (ytdlp) return ytdlp;
+
+  // 2. Piped -- open source, no cookies
+  const piped = await getStreamPiped(videoId, type, signal);
+  if (piped) return piped;
+
+  // 3. Invidious -- final fallback
+  const inv = await getStreamInvidious(videoId, type, signal);
+  if (inv) return inv;
+
+  console.warn("[innertube] all methods failed for", videoId);
   return null;
 }
 
-/**
- * Returns a verified Response ready for streaming.
- *
- * YouTube stream URLs reject plain HEAD / GET without a Range header and
- * the right User-Agent. We fetch with `Range: bytes=0-` so YouTube returns
- * 206 Partial Content -- which usable() accepts -- and the body streams fine.
- */
+// ─── Open verified Response for streaming ─────────────────────────────────────
+
 export async function openInnertubeResponse(
   videoId: string,
   type: MediaType,
@@ -243,7 +240,7 @@ export async function openInnertubeResponse(
     const res = await fetch(stream.url, {
       headers: {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
-        "Range": "bytes=0-",           // ← forces 206, bypasses YouTube 403
+        "Range": "bytes=0-",
         "Accept": "*/*",
         "Referer": "https://www.youtube.com/",
         "Origin": "https://www.youtube.com",
@@ -251,16 +248,14 @@ export async function openInnertubeResponse(
       signal,
     });
 
-    // 200 or 206 both fine
     if (!res.ok && res.status !== 206) {
-      console.warn(`[innertube] stream fetch failed: HTTP ${res.status}`);
+      console.warn(`[innertube] stream fetch HTTP ${res.status}`);
       await res.body?.cancel();
       return null;
     }
 
     const ct = (res.headers.get("content-type") || "").toLowerCase();
-    // reject HLS/DASH manifests
-    if (ct.includes("mpegurl") || ct.includes("hls") || ct.includes("html") || ct.includes("json")) {
+    if (ct.includes("html") || ct.includes("json") || ct.includes("mpegurl")) {
       await res.body?.cancel();
       return null;
     }
@@ -272,12 +267,14 @@ export async function openInnertubeResponse(
   }
 }
 
-// ─── Health status (no PO token anymore — just client names) ─────────────────
+// ─── Health status ────────────────────────────────────────────────────────────
 
 export function getInnertubeStatus() {
   return {
-    clients: ["tvEmbedded", "ios", "android"],
-    po_token_valid: false,   // not used — kept for health endpoint compat
+    ytdlp_available: ytdlpAvailable,
+    piped_instances: PIPED_INSTANCES.length,
+    invidious_instances: INVIDIOUS_INSTANCES.length,
+    po_token_valid: false,
     po_token_age_min: null,
     po_token_refreshing: false,
   };
