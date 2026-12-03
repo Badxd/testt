@@ -59,8 +59,9 @@ async function getStreamYtdlp(
       "--no-warnings",
       "--quiet",
       "--no-check-certificates",
-      // TV HTML5 client -- same one that worked in manual test
-      "--extractor-args", "youtube:player_client=tv,web",
+      // Try multiple clients in order -- muse/music restricted songs
+      // need ios or android. tv alone blocks some content.
+      "--extractor-args", "youtube:player_client=ios,tv,mweb,web",
     ];
 
     const cmd = new Deno.Command("yt-dlp", {
@@ -104,9 +105,10 @@ async function getStreamYtdlp(
 
 const PIPED_INSTANCES = [
   "https://pipedapi.kavin.rocks",
-  "https://piped-api.garudalinux.org",
-  "https://api.piped.yt",
   "https://pipedapi.adminforge.de",
+  "https://piped-api.privacy.com.de",
+  "https://pipedapi.in.projectsegfau.lt",
+  "https://pipedapi.syncpundit.io",
 ];
 
 async function getStreamPiped(
@@ -159,11 +161,11 @@ async function getStreamPiped(
 // ─── Invidious API ────────────────────────────────────────────────────────────
 
 const INVIDIOUS_INSTANCES = [
-  "https://invidious.snopyta.org",
   "https://invidious.kavin.rocks",
-  "https://y.com.sb",
-  "https://vid.puffyan.us",
   "https://invidious.adminforge.de",
+  "https://invidious.privacydev.net",
+  "https://inv.nadeko.net",
+  "https://invidious.perennialte.ch",
 ];
 
 async function getStreamInvidious(
