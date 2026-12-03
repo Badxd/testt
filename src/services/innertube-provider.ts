@@ -239,8 +239,16 @@ export async function openInnertubeResponse(
   type: MediaType,
   signal: AbortSignal,
 ): Promise<{ response: Response; title: string } | null> {
+  // yt-dlp subprocess uses the race signal for cancellation during URL extraction.
+  // Once we have the URL we open a FRESH controller for the actual stream fetch
+  // so that ctl.abort() in raceProviders (which fires after a winner is found)
+  // does NOT kill the response body mid-transfer.
   const stream = await getInnertubeStream(videoId, type, signal);
   if (!stream) return null;
+
+  // Fresh controller — not wired to the race signal intentionally.
+  // The HTTP connection lives until the caller (media.ts streamer) closes it.
+  const streamCtl = new AbortController();
 
   try {
     const res = await fetch(stream.url, {
@@ -251,7 +259,7 @@ export async function openInnertubeResponse(
         "Referer": "https://www.youtube.com/",
         "Origin": "https://www.youtube.com",
       },
-      signal,
+      signal: streamCtl.signal,  // ← fresh signal, not the race signal
     });
 
     if (!res.ok && res.status !== 206) {
