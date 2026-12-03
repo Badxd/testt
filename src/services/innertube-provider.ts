@@ -47,19 +47,20 @@ async function getStreamYtdlp(
     //   audio → bestaudio, prefer m4a (direct URL, no ffmpeg needed)
     //   video → best progressive (has audio+video in one stream)
     const format = type === "audio"
-      ? "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio"
-      : "best[ext=mp4]/best";
+      ? "bestaudio/best"
+      : "best";
 
     const args = [
       `https://www.youtube.com/watch?v=${videoId}`,
       "-f", format,
-      "--get-url",          // just print the direct URL
-      "--get-title",        // print title too
+      "--get-url",
+      "--get-title",
       "--no-playlist",
       "--no-warnings",
       "--quiet",
-      // Android client -- most reliable for direct URLs
-      "--extractor-args", "youtube:player_client=android,web",
+      "--no-check-certificates",
+      // TV HTML5 client -- same one that worked in manual test
+      "--extractor-args", "youtube:player_client=tv,web",
     ];
 
     const cmd = new Deno.Command("yt-dlp", {
@@ -115,10 +116,15 @@ async function getStreamPiped(
 ): Promise<{ url: string; contentType: string; title: string } | null> {
   for (const instance of PIPED_INSTANCES) {
     try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 6_000);
+      const fetchSignal = signal ?? controller.signal;
+
       const res = await fetch(`${instance}/streams/${videoId}`, {
         headers: { "Accept": "application/json" },
-        signal: signal ?? AbortSignal.timeout(8_000),
+        signal: fetchSignal,
       });
+      clearTimeout(timer);
 
       if (!res.ok) { await res.body?.cancel(); continue; }
 
