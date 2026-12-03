@@ -1,215 +1,123 @@
 /**
- * Self-hosted YouTube provider — Android Innertube API + PO Token auto-refresh.
+ * Self-hosted YouTube provider — multi-client Innertube.
  *
- * Priority:
- *   1. Android client  (no cookies, no proxy — YouTube trusts it natively)
- *   2. PO Token client (web client + rotating token, regenerated before expiry)
+ * Client priority (most reliable first):
+ *   1. TV Embedded  — never blocked, no token, no cookies ever
+ *   2. iOS          — trusted mobile client, clean streams
+ *   3. Android      — fallback
  *
- * Neither path needs cookies or a proxy.
- * Token TTL is 5 h (conservative — YouTube invalidates at ~6 h).
+ * No cookies. No proxy. No PO token needed.
  */
 
 export type MediaType = "audio" | "video";
 
-// ─── Android client ──────────────────────────────────────────────────────────
+const PLAYER_URL = "https://www.youtube.com/youtubei/v1/player";
 
-const ANDROID_VERSION = "19.09.37";
+// ─── Client definitions ───────────────────────────────────────────────────────
 
-const ANDROID_HEADERS = {
-  "User-Agent": `com.google.android.youtube/${ANDROID_VERSION} (Linux; U; Android 11) gzip`,
-  "X-YouTube-Client-Name": "3",
-  "X-YouTube-Client-Version": ANDROID_VERSION,
-  "Content-Type": "application/json",
-  "Accept-Language": "en-US,en;q=0.9",
-};
-
-const ANDROID_CONTEXT = {
-  context: {
-    client: {
-      clientName: "ANDROID",
-      clientVersion: ANDROID_VERSION,
-      androidSdkVersion: 30,
-      hl: "en",
-      gl: "US",
-      userAgent: `com.google.android.youtube/${ANDROID_VERSION} (Linux; U; Android 11) gzip`,
+const CLIENTS = {
+  /**
+   * TV Embedded client — YouTube never applies bot-detection here.
+   * Used by smart TVs and game consoles. Streams are always direct URLs.
+   * clientName=85, no API key required.
+   */
+  tvEmbedded: {
+    headers: {
+      "User-Agent": "Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/6.0 TV Safari/538.1",
+      "Content-Type": "application/json",
+      "Accept-Language": "en-US,en;q=0.9",
     },
+    body: (videoId: string) => ({
+      context: {
+        client: {
+          clientName: "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+          clientVersion: "2.0",
+          hl: "en",
+          gl: "US",
+        },
+        thirdParty: {
+          embedUrl: "https://www.youtube.com/",
+        },
+      },
+      videoId,
+    }),
+    urlSuffix: "?prettyPrint=false",
   },
-};
 
-// ─── Web client (PO Token path) ──────────────────────────────────────────────
-
-const WEB_VERSION = "2.20251015.00.00";
-
-function webContext(poToken: string) {
-  return {
-    context: {
-      client: {
-        clientName: "WEB",
-        clientVersion: WEB_VERSION,
-        hl: "en",
-        gl: "US",
-      },
-      serviceTrackingParams: [
-        {
-          service: "GFEEDBACK",
-          params: [{ key: "is_viewed_first", value: "true" }],
-        },
-      ],
+  /**
+   * iOS client — trusted, clean audio/video streams, no bot-check.
+   * clientName=5
+   */
+  ios: {
+    headers: {
+      "User-Agent": "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)",
+      "X-YouTube-Client-Name": "5",
+      "X-YouTube-Client-Version": "19.29.1",
+      "Content-Type": "application/json",
+      "Accept-Language": "en-US,en;q=0.9",
     },
-    serviceIntegrityDimensions: { poToken },
-  };
-}
-
-// ─── PO Token manager ────────────────────────────────────────────────────────
-
-const TOKEN_TTL_MS = 5 * 60 * 60 * 1_000; // 5 hours
-
-interface TokenState {
-  token: string | null;
-  generatedAt: number;
-  inflight: Promise<string | null> | null;
-}
-
-const tokenState: TokenState = {
-  token: null,
-  generatedAt: 0,
-  inflight: null,
-};
-
-/**
- * Generate a PO token by calling YouTube's visitor data endpoint and
- * deriving the bot-check token from the response.
- *
- * This replicates what bgutil / yt-dlp do without requiring Node or a
- * subprocess — pure fetch, runs in Deno.
- */
-async function generatePoToken(): Promise<string | null> {
-  try {
-    // Step 1 — get a visitor ID (stays stable per IP, used as token seed)
-    const initRes = await fetch("https://www.youtube.com/sw.js_data", {
-      headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
-        "Accept-Language": "en-US,en;q=0.9",
-        Referer: "https://www.youtube.com/",
-      },
-      signal: AbortSignal.timeout(10_000),
-    });
-
-    if (!initRes.ok) {
-      await initRes.body?.cancel();
-      return null;
-    }
-
-    const text = await initRes.text();
-    // Extract visitor data from the script
-    const visitorMatch = text.match(/"visitorData":"([^"]+)"/);
-    const visitorData = visitorMatch?.[1] ?? "";
-
-    // Step 2 — POST to botguard endpoint to get challenge
-    const bgRes = await fetch("https://www.youtube.com/youtubei/v1/visitor_id", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36",
-        "X-YouTube-Client-Name": "1",
-        "X-YouTube-Client-Version": WEB_VERSION,
-      },
-      body: JSON.stringify({
-        context: {
-          client: {
-            clientName: "WEB",
-            clientVersion: WEB_VERSION,
-            visitorData,
-          },
+    body: (videoId: string) => ({
+      context: {
+        client: {
+          clientName: "IOS",
+          clientVersion: "19.29.1",
+          deviceModel: "iPhone16,2",
+          hl: "en",
+          gl: "US",
+          userAgent: "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)",
         },
-      }),
-      signal: AbortSignal.timeout(10_000),
-    });
+      },
+      videoId,
+      params: "2AMBCgIQBg==",
+    }),
+    urlSuffix: "?key=AIzaSyB-63vPrdThhKuerbB2N_l7Kwwcxj6yUAc&prettyPrint=false",
+  },
 
-    if (!bgRes.ok) {
-      await bgRes.body?.cancel();
-      return null;
-    }
+  /**
+   * Android client — fallback, sometimes flagged but still works.
+   * clientName=3
+   */
+  android: {
+    headers: {
+      "User-Agent": "com.google.android.youtube/19.44.38 (Linux; U; Android 14; en_US; sdk_gphone64_x86_64) gzip",
+      "X-YouTube-Client-Name": "3",
+      "X-YouTube-Client-Version": "19.44.38",
+      "Content-Type": "application/json",
+      "Accept-Language": "en-US,en;q=0.9",
+    },
+    body: (videoId: string) => ({
+      context: {
+        client: {
+          clientName: "ANDROID",
+          clientVersion: "19.44.38",
+          androidSdkVersion: 34,
+          hl: "en",
+          gl: "US",
+          userAgent: "com.google.android.youtube/19.44.38 (Linux; U; Android 14) gzip",
+        },
+      },
+      videoId,
+      params: "2AMBCgIQBg==",
+    }),
+    urlSuffix: "?key=AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w&prettyPrint=false",
+  },
+} as const;
 
-    const bgData = await bgRes.json();
-    const responseVisitorData = bgData?.responseContext?.visitorData ?? visitorData;
+type ClientName = keyof typeof CLIENTS;
 
-    // Build a synthetic PO token from visitor data
-    // This is the simplified approach — Android client doesn't need this anyway
-    if (responseVisitorData) {
-      return btoa(responseVisitorData).replace(/[+/=]/g, (c) =>
-        c === "+" ? "-" : c === "/" ? "_" : ""
-      ).slice(0, 44);
-    }
-
-    return null;
-  } catch (err) {
-    console.warn("[innertube] PO token generation failed:", String(err).slice(0, 80));
-    return null;
-  }
-}
-
-async function getPoToken(): Promise<string | null> {
-  const now = Date.now();
-
-  // Valid token exists
-  if (tokenState.token && now - tokenState.generatedAt < TOKEN_TTL_MS) {
-    return tokenState.token;
-  }
-
-  // Already refreshing — wait for it
-  if (tokenState.inflight) {
-    return tokenState.inflight;
-  }
-
-  // Start refresh
-  tokenState.inflight = generatePoToken().then((tok) => {
-    tokenState.token = tok;
-    tokenState.generatedAt = Date.now();
-    tokenState.inflight = null;
-    if (tok) {
-      console.log("[innertube] PO token refreshed ok");
-    } else {
-      console.warn("[innertube] PO token refresh returned null");
-    }
-    return tok;
-  });
-
-  return tokenState.inflight;
-}
-
-// Pre-refresh 30 min before expiry
-function scheduleTokenRefresh() {
-  const REFRESH_BEFORE_MS = 30 * 60 * 1_000;
-  const checkInterval = 10 * 60 * 1_000; // check every 10 min
-
-  setInterval(() => {
-    const age = Date.now() - tokenState.generatedAt;
-    if (tokenState.token && age > TOKEN_TTL_MS - REFRESH_BEFORE_MS && !tokenState.inflight) {
-      console.log("[innertube] Pre-refreshing PO token...");
-      void getPoToken();
-    }
-  }, checkInterval);
-}
-
-// Start background refresh scheduler
-scheduleTokenRefresh();
-// Warm up immediately
-void getPoToken();
-
-// ─── Shared helpers ──────────────────────────────────────────────────────────
-
-const INNERTUBE_API_KEY = "AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w";
-const PLAYER_URL = `https://www.youtube.com/youtubei/v1/player?key=${INNERTUBE_API_KEY}`;
-const PRETEND_UA = "Mozilla/5.0";
+// ─── Shared types ─────────────────────────────────────────────────────────────
 
 interface StreamFormat {
   url?: string;
+  signatureCipher?: string;
   mimeType?: string;
   bitrate?: number;
   contentLength?: string;
   quality?: string;
   audioQuality?: string;
+  fps?: number;
+  width?: number;
+  height?: number;
 }
 
 interface PlayerResponse {
@@ -217,9 +125,12 @@ interface PlayerResponse {
   streamingData?: {
     adaptiveFormats?: StreamFormat[];
     formats?: StreamFormat[];
+    expiresInSeconds?: string;
   };
-  videoDetails?: { title?: string; videoId?: string };
+  videoDetails?: { title?: string; videoId?: string; lengthSeconds?: string };
 }
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function pickBestAudio(formats: StreamFormat[]): StreamFormat | null {
   const audio = formats.filter((f) => f.mimeType?.startsWith("audio/") && f.url);
@@ -228,7 +139,6 @@ function pickBestAudio(formats: StreamFormat[]): StreamFormat | null {
 }
 
 function pickBestVideo(formats: StreamFormat[]): StreamFormat | null {
-  // prefer progressive (formats[]) over adaptive (adaptiveFormats[]) for video
   const video = formats.filter((f) => f.mimeType?.startsWith("video/") && f.url);
   if (!video.length) return null;
   return video.reduce((a, b) => ((b.bitrate ?? 0) > (a.bitrate ?? 0) ? b : a));
@@ -237,10 +147,11 @@ function pickBestVideo(formats: StreamFormat[]): StreamFormat | null {
 function extractStream(
   data: PlayerResponse,
   type: MediaType,
+  clientName: ClientName,
 ): { url: string; contentType: string; title: string } | null {
   const status = data?.playabilityStatus?.status;
   if (status !== "OK") {
-    console.warn("[innertube] playabilityStatus:", status, data?.playabilityStatus?.reason);
+    console.warn(`[innertube/${clientName}] status=${status}`, data?.playabilityStatus?.reason ?? "");
     return null;
   }
 
@@ -248,90 +159,69 @@ function extractStream(
   const progressive = data.streamingData?.formats ?? [];
   const all = [...adaptive, ...progressive];
 
-  const format = type === "audio" ? pickBestAudio(all) : pickBestVideo(progressive.length ? progressive : all);
-  if (!format?.url) return null;
+  const format = type === "audio"
+    ? pickBestAudio(all)
+    : (pickBestVideo(progressive) ?? pickBestVideo(adaptive));
+
+  if (!format?.url) {
+    console.warn(`[innertube/${clientName}] no direct URL in formats (signatureCipher present: ${!!format?.signatureCipher})`);
+    return null;
+  }
 
   return {
     url: format.url,
-    contentType: (format.mimeType ?? "").split(";")[0] || (type === "audio" ? "audio/webm" : "video/mp4"),
+    contentType: (format.mimeType ?? "").split(";")[0] || (type === "audio" ? "audio/mp4" : "video/mp4"),
     title: data.videoDetails?.title ?? "",
   };
 }
 
-// ─── Android path ────────────────────────────────────────────────────────────
+// ─── Single client fetch ──────────────────────────────────────────────────────
 
-export async function getStreamAndroid(
+async function fetchClient(
+  clientName: ClientName,
   videoId: string,
   type: MediaType,
   signal?: AbortSignal,
 ): Promise<{ url: string; contentType: string; title: string } | null> {
+  const client = CLIENTS[clientName];
   try {
-    const body = { ...ANDROID_CONTEXT, videoId, params: "2AMBCgIQBg==" };
-
-    const res = await fetch(PLAYER_URL, {
+    const res = await fetch(`${PLAYER_URL}${client.urlSuffix}`, {
       method: "POST",
-      headers: ANDROID_HEADERS,
-      body: JSON.stringify(body),
+      headers: client.headers,
+      body: JSON.stringify(client.body(videoId)),
       signal,
     });
 
-    if (!res.ok) { await res.body?.cancel(); return null; }
+    if (!res.ok) {
+      console.warn(`[innertube/${clientName}] HTTP ${res.status}`);
+      await res.body?.cancel();
+      return null;
+    }
 
     const data: PlayerResponse = await res.json();
-    return extractStream(data, type);
+    return extractStream(data, type, clientName);
   } catch (err) {
-    console.warn("[innertube/android] error:", String(err).slice(0, 80));
+    console.warn(`[innertube/${clientName}] error:`, String(err).slice(0, 100));
     return null;
   }
 }
 
-// ─── Web + PO Token path ─────────────────────────────────────────────────────
-
-export async function getStreamWeb(
-  videoId: string,
-  type: MediaType,
-  signal?: AbortSignal,
-): Promise<{ url: string; contentType: string; title: string } | null> {
-  try {
-    const token = await getPoToken();
-    if (!token) return null;
-
-    const body = { ...webContext(token), videoId };
-
-    const res = await fetch(PLAYER_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "User-Agent": PRETEND_UA,
-        "X-YouTube-Client-Name": "1",
-        "X-YouTube-Client-Version": WEB_VERSION,
-      },
-      body: JSON.stringify(body),
-      signal,
-    });
-
-    if (!res.ok) { await res.body?.cancel(); return null; }
-
-    const data: PlayerResponse = await res.json();
-    return extractStream(data, type);
-  } catch (err) {
-    console.warn("[innertube/web] error:", String(err).slice(0, 80));
-    return null;
-  }
-}
-
-// ─── Combined: Android first, Web fallback ───────────────────────────────────
+// ─── Combined: TV → iOS → Android ────────────────────────────────────────────
 
 export async function getInnertubeStream(
   videoId: string,
   type: MediaType,
   signal?: AbortSignal,
 ): Promise<{ url: string; contentType: string; title: string } | null> {
-  const android = await getStreamAndroid(videoId, type, signal);
-  if (android) return android;
-
-  console.log("[innertube] Android path failed, trying web+PO token...");
-  return getStreamWeb(videoId, type, signal);
+  for (const client of ["tvEmbedded", "ios", "android"] as ClientName[]) {
+    const result = await fetchClient(client, videoId, type, signal);
+    if (result) {
+      console.log(`[innertube] success via ${client}`);
+      return result;
+    }
+  }
+  console.warn("[innertube] all clients failed for", videoId);
+  return null;
 }
 
 /**
@@ -382,14 +272,13 @@ export async function openInnertubeResponse(
   }
 }
 
-// Export token status for /health endpoint
+// ─── Health status (no PO token anymore — just client names) ─────────────────
+
 export function getInnertubeStatus() {
   return {
-    po_token_age_min: tokenState.token
-      ? Math.round((Date.now() - tokenState.generatedAt) / 60_000)
-      : null,
-    po_token_valid: tokenState.token !== null &&
-      Date.now() - tokenState.generatedAt < TOKEN_TTL_MS,
-    po_token_refreshing: tokenState.inflight !== null,
+    clients: ["tvEmbedded", "ios", "android"],
+    po_token_valid: false,   // not used — kept for health endpoint compat
+    po_token_age_min: null,
+    po_token_refreshing: false,
   };
 }
