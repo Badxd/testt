@@ -25,20 +25,7 @@ function ytdlpBin(): string {
 // Provider-returned URLs must point to known safe CDN hostnames.
 // Never follow redirects to private/loopback ranges.
 
-const SAFE_HOSTNAME_RE = /^([\w-]+\.)?(?:
-  googlevideo\.com|
-  youtube\.com|
-  ytimg\.com|
-  ggpht\.com|
-  kavin\.rocks|
-  adminforge\.de|
-  privacy\.com\.de|
-  projectsegfau\.lt|
-  syncpundit\.io|
-  nadeko\.net|
-  perennialte\.ch|
-  privacydev\.net
-)$/x;
+const SAFE_HOSTNAME_RE = /^([\w-]+\.)?(googlevideo\.com|youtube\.com|ytimg\.com|ggpht\.com|kavin\.rocks|adminforge\.de|privacy\.com\.de|projectsegfau\.lt|syncpundit\.io|nadeko\.net|perennialte\.ch|privacydev\.net)$/;
 
 function isSafeStreamUrl(raw: string): boolean {
   try {
