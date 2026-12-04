@@ -1,101 +1,304 @@
 /**
- * Media provider — @ybd-project/ytdl-core (pure JS innertube, no cookies, no yt-dlp).
+ * Media provider — Pure Innertube API, zero cookies, zero proxy, zero PO token.
  *
- * ytdl-core handles bot detection bypass internally using the same
- * Android/iOS innertube client rotation that the official YouTube apps use.
- * No cookies. No proxy. No yt-dlp subprocess.
+ * KEY FINDING from yt-dlp source (extractor/youtube/_base.py):
  *
- * yt-dlp kept as optional secondary path if ZEFRON_ENABLE_YTDLP=1.
+ * These clients have NO GVS_PO_TOKEN_POLICY = YouTube never asks for bot verification:
+ *   - ios_producer    (IOS_PRODUCER, clientName=92)   ← PRIMARY
+ *   - visionOS        (Apple Vision Pro client)         ← SECONDARY
+ *   - tv_samsung      (Samsung Smart TV)               ← TERTIARY
+ *   - tv_downgraded   (TV HTML5 downgraded)            ← FALLBACK
+ *
+ * ANDROID_TESTSUITE from pytubefix: require_po_token=False, no JS player needed.
+ *
+ * None of these require cookies, PO tokens, or proxy.
+ * Heroku IP ban only affects web/android/ios clients that YouTube tracks.
+ * TV and producer clients use different YouTube infrastructure paths.
  */
-
-// deno-lint-ignore-file no-explicit-any
-import { getInfo, filterFormats, chooseFormat } from "npm:@ybd-project/ytdl-core@6.0.7";
 
 export type MediaType = "audio" | "video";
 
 const enabled = () => Deno.env.get("ZEFRON_ENABLE_YOUTUBE_MEDIA") === "1";
-
 let lastError: string | null = null;
 let active = 0;
+const limit = () => Math.max(1, Math.min(16, Number(Deno.env.get("MEDIA_PROVIDER_CONCURRENCY")) || 3));
 
-const limit = () =>
-  Math.max(1, Math.min(16, Number(Deno.env.get("MEDIA_PROVIDER_CONCURRENCY")) || 3));
+// ── Client definitions (NO PO token required) ─────────────────────────────────
 
-// ── ytdl-core path ────────────────────────────────────────────────────────────
+const API_KEY = "AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w";
+const API_KEY_TESTSUITE = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8";
 
-async function fromYtdlCore(
-  id: string,
-  type: MediaType,
-): Promise<{ url: string; contentType: string; title: string } | null> {
+interface InnertubeClient {
+  name: string;
+  context: Record<string, unknown>;
+  headers: Record<string, string>;
+  apiKey: string;
+}
+
+const CLIENTS: InnertubeClient[] = [
+  // ── ios_producer: NO PO token policy in yt-dlp source ──
+  {
+    name: "ios_producer",
+    context: {
+      context: {
+        client: {
+          clientName: "IOS_PRODUCER",
+          clientVersion: "0.147.945",
+          deviceMake: "Apple",
+          deviceModel: "iPhone16,2",
+          userAgent: "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+          osName: "iPhone",
+          osVersion: "18.3.2.22D82",
+        },
+      },
+    },
+    headers: {
+      "User-Agent": "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+      "X-Youtube-Client-Name": "92",
+      "X-Youtube-Client-Version": "0.147.945",
+      "Content-Type": "application/json",
+    },
+    apiKey: API_KEY,
+  },
+
+  // ── ANDROID_TESTSUITE: require_po_token=False (pytubefix source) ──
+  {
+    name: "android_testsuite",
+    context: {
+      context: {
+        client: {
+          clientName: "ANDROID_TESTSUITE",
+          clientVersion: "1.9",
+          platform: "MOBILE",
+          osName: "Android",
+          osVersion: "14",
+          androidSdkVersion: "34",
+        },
+      },
+    },
+    headers: {
+      "User-Agent": "com.google.android.youtube/",
+      "X-Youtube-Client-Name": "30",
+      "X-Youtube-Client-Version": "1.9",
+      "Content-Type": "application/json",
+    },
+    apiKey: API_KEY_TESTSUITE,
+  },
+
+  // ── visionOS: NO PO token policy in yt-dlp source ──
+  {
+    name: "visionos",
+    context: {
+      context: {
+        client: {
+          clientName: "VISIONOS",
+          clientVersion: "1.02",
+          deviceMake: "Apple",
+          deviceModel: "RealityDevice17,1",
+          userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+          osName: "visionOS",
+          osVersion: "26.5.23O471",
+        },
+      },
+    },
+    headers: {
+      "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+      "X-Youtube-Client-Name": "101",
+      "X-Youtube-Client-Version": "1.02",
+      "Content-Type": "application/json",
+    },
+    apiKey: API_KEY,
+  },
+
+  // ── tv_samsung: NO PO token policy ──
+  {
+    name: "tv_samsung",
+    context: {
+      context: {
+        client: {
+          clientName: "TVHTML5",
+          clientVersion: "5.20260707",
+          deviceMake: "Samsung",
+          deviceModel: "UKS9800",
+          userAgent: "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
+          osName: "Tizen",
+          osVersion: "2.4.0",
+        },
+      },
+    },
+    headers: {
+      "User-Agent": "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
+      "X-Youtube-Client-Name": "7",
+      "X-Youtube-Client-Version": "5.20260707",
+      "Content-Type": "application/json",
+    },
+    apiKey: API_KEY,
+  },
+
+  // ── tv_downgraded: NO PO token policy ──
+  {
+    name: "tv_downgraded",
+    context: {
+      context: {
+        client: {
+          clientName: "TVHTML5",
+          clientVersion: "5.20260707",
+          userAgent: "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+        },
+      },
+    },
+    headers: {
+      "User-Agent": "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+      "X-Youtube-Client-Name": "7",
+      "X-Youtube-Client-Version": "5.20260707",
+      "Content-Type": "application/json",
+    },
+    apiKey: API_KEY,
+  },
+];
+
+// ── Innertube player API call ─────────────────────────────────────────────────
+
+interface StreamFormat {
+  url?: string;
+  mimeType?: string;
+  bitrate?: number;
+  audioQuality?: string;
+  quality?: string;
+  fps?: number;
+}
+
+interface PlayerResponse {
+  playabilityStatus?: { status: string; reason?: string };
+  streamingData?: {
+    adaptiveFormats?: StreamFormat[];
+    formats?: StreamFormat[];
+  };
+  videoDetails?: { title?: string };
+}
+
+async function fetchPlayer(
+  client: InnertubeClient,
+  videoId: string,
+  signal?: AbortSignal,
+): Promise<PlayerResponse | null> {
   try {
-    const url = `https://www.youtube.com/watch?v=${id}`;
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 15_000);
+    const fetchSignal = signal
+      ? AbortSignal.any([signal, ctl.signal])
+      : ctl.signal;
 
-    const info = await getInfo(url, {
-      playerClients: ["ANDROID", "IOS", "TV_EMBEDDED"],
-    } as Record<string, unknown>);
+    const res = await fetch(
+      `https://www.youtube.com/youtubei/v1/player?key=${client.apiKey}&prettyPrint=false`,
+      {
+        method: "POST",
+        headers: client.headers,
+        body: JSON.stringify({ ...client.context, videoId }),
+        signal: fetchSignal,
+      },
+    );
+    clearTimeout(timer);
 
-    const title: string = (info as any).videoDetails?.title ?? id;
-    const allFormats: any[] = (info as any).formats ?? [];
-
-    if (type === "audio") {
-      const formats = filterFormats(allFormats, "audioonly");
-      if (!formats.length) {
-        console.warn(`[ytdl-core] no audio-only formats for ${id}`);
-        return null;
-      }
-      const best = chooseFormat(formats, { quality: "highestaudio" }) as any;
-      if (!best?.url) return null;
-      console.log(`[ytdl-core] audio ok: ${title.slice(0, 50)}`);
-      return {
-        url: best.url,
-        contentType: (best.mimeType ?? "audio/mp4").split(";")[0],
-        title,
-      };
-    } else {
-      const formats = filterFormats(allFormats, "audioandvideo");
-      if (!formats.length) {
-        console.warn(`[ytdl-core] no progressive formats for ${id}`);
-        return null;
-      }
-      const best = chooseFormat(formats, { quality: "highestvideo" }) as any;
-      if (!best?.url) return null;
-      console.log(`[ytdl-core] video ok: ${title.slice(0, 50)}`);
-      return {
-        url: best.url,
-        contentType: (best.mimeType ?? "video/mp4").split(";")[0],
-        title,
-      };
+    if (!res.ok) {
+      console.warn(`[innertube/${client.name}] HTTP ${res.status}`);
+      await res.body?.cancel();
+      return null;
     }
+
+    const data = await res.json() as PlayerResponse;
+    const status = data?.playabilityStatus?.status;
+
+    if (status !== "OK") {
+      console.warn(`[innertube/${client.name}] status=${status} ${data?.playabilityStatus?.reason ?? ""}`);
+      return null;
+    }
+
+    return data;
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.warn(`[ytdl-core] error for ${id}: ${msg.slice(0, 150)}`);
+    if ((err as Error)?.name !== "AbortError") {
+      console.warn(`[innertube/${client.name}] error: ${String(err).slice(0, 80)}`);
+    }
     return null;
   }
 }
 
-// ── Stream URL → Response ─────────────────────────────────────────────────────
-// Fresh AbortController -- not wired to race signal so stream body
-// is never cut mid-transfer when raceProviders() aborts the race.
+function pickBestAudio(formats: StreamFormat[]): StreamFormat | null {
+  const audio = formats.filter((f) => f.mimeType?.startsWith("audio/") && f.url);
+  if (!audio.length) return null;
+  return audio.reduce((a, b) => ((b.bitrate ?? 0) > (a.bitrate ?? 0) ? b : a));
+}
 
-async function urlToResponse(
-  url: string,
-  contentType: string,
-  title: string,
+function pickBestVideo(formats: StreamFormat[]): StreamFormat | null {
+  const video = formats.filter((f) => f.mimeType?.startsWith("video/") && f.url);
+  if (!video.length) return null;
+  return video.reduce((a, b) => ((b.bitrate ?? 0) > (a.bitrate ?? 0) ? b : a));
+}
+
+async function getStream(
+  videoId: string,
+  type: MediaType,
+  signal?: AbortSignal,
+): Promise<{ url: string; contentType: string; title: string } | null> {
+  for (const client of CLIENTS) {
+    if (signal?.aborted) return null;
+
+    const data = await fetchPlayer(client, videoId, signal);
+    if (!data) continue;
+
+    const adaptive = data.streamingData?.adaptiveFormats ?? [];
+    const progressive = data.streamingData?.formats ?? [];
+    const all = [...adaptive, ...progressive];
+
+    const format = type === "audio"
+      ? pickBestAudio(all)
+      : (pickBestVideo(progressive) ?? pickBestVideo(adaptive));
+
+    if (!format?.url) {
+      console.warn(`[innertube/${client.name}] no direct URL in formats`);
+      continue;
+    }
+
+    console.log(`[innertube/${client.name}] ok: ${data.videoDetails?.title?.slice(0, 50)}`);
+    return {
+      url: format.url,
+      contentType: (format.mimeType ?? "").split(";")[0] || (type === "audio" ? "audio/mp4" : "video/mp4"),
+      title: data.videoDetails?.title ?? videoId,
+    };
+  }
+  return null;
+}
+
+// ── Main export ───────────────────────────────────────────────────────────────
+
+export async function openInnertubeResponse(
+  id: string,
+  type: MediaType,
+  signal: AbortSignal,
 ): Promise<{ response: Response; title: string } | null> {
+  if (!enabled() || !/^[\w-]{11}$/.test(id) || active >= limit() || signal.aborted) return null;
+
+  active++;
   try {
-    const res = await fetch(url, {
+    const stream = await getStream(id, type, signal);
+    if (!stream || signal.aborted) return null;
+
+    // Fresh AbortController -- NOT wired to race signal.
+    // raceProviders() aborts the race when winner found,
+    // which must NOT cut the winning stream mid-transfer.
+    const res = await fetch(stream.url, {
       headers: {
-        "User-Agent": "com.google.android.youtube/19.44.38 (Linux; U; Android 14) gzip",
+        "User-Agent": "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
         "Range": "bytes=0-",
         "Accept": "*/*",
         "Referer": "https://www.youtube.com/",
         "Origin": "https://www.youtube.com",
       },
-      signal: AbortSignal.timeout(15_000),
+      signal: new AbortController().signal, // fresh -- intentionally not race signal
     });
 
     if (!res.ok && res.status !== 206) {
-      console.warn(`[ytdl-core] stream fetch HTTP ${res.status}`);
+      console.warn(`[innertube] stream fetch HTTP ${res.status} for ${id}`);
       await res.body?.cancel();
       return null;
     }
@@ -106,139 +309,13 @@ async function urlToResponse(
       return null;
     }
 
-    return { response: res, title };
+    lastError = null;
+    return { response: res, title: stream.title };
   } catch (err) {
-    console.warn(`[ytdl-core] stream open: ${String(err).slice(0, 80)}`);
-    return null;
-  }
-}
-
-// ── Optional yt-dlp fallback ──────────────────────────────────────────────────
-
-let ytdlpCooldown = 0;
-let ytdlpFailures = 0;
-
-const redact = (s: string) => s.replace(/https?:\/\/\S+/g, "[url]").slice(-1800);
-const ytdlpBin = () => Deno.env.get("YTDLP_PATH") || "/opt/zefron-venv/bin/yt-dlp";
-
-async function fromYtdlp(
-  id: string,
-  type: MediaType,
-  signal: AbortSignal,
-): Promise<{ response: Response; title: string } | null> {
-  if (Date.now() < ytdlpCooldown) return null;
-
-  let dir: string | undefined;
-  let handedOff = false;
-  try {
-    dir = await Deno.makeTempDir({ prefix: "zefron-" });
-    const ext = type === "audio" ? "mp3" : "mp4";
-    const path = `${dir}/media.${ext}`;
-    const ffmpeg = Deno.env.get("FFMPEG_LOCATION");
-    const maxMb = Math.max(1, Math.min(150, Number(Deno.env.get("MEDIA_MAX_MB")) || 150));
-
-    const result = await new Deno.Command(ytdlpBin(), {
-      args: [
-        "--ignore-config", "--no-playlist",
-        "--socket-timeout", "20", "--retries", "2", "--fragment-retries", "2",
-        "--max-filesize", `${maxMb}M`, "--no-progress",
-        "--print", "after_move:%(title)s",
-        "-o", `${dir}/media.%(ext)s`,
-        "--extractor-args", "youtube:player_client=ios,tv,mweb,web",
-        "--no-check-certificates",
-        ...(ffmpeg ? ["--ffmpeg-location", ffmpeg] : []),
-        ...(type === "audio"
-          ? ["-f", "bestaudio/best", "-x", "--audio-format", "mp3"]
-          : ["-f", "best[ext=mp4]/best", "--recode-video", "mp4"]),
-        `https://www.youtube.com/watch?v=${id}`,
-      ],
-      stdout: "piped", stderr: "piped", signal,
-    }).output();
-
-    if (result.code !== 0) {
-      const e = redact(new TextDecoder().decode(result.stderr));
-      if (e.includes("Sign in") || e.includes("not a bot")) {
-        ytdlpCooldown = Date.now() + 5 * 60_000;
-        console.warn("[yt-dlp] bot detection");
-      } else {
-        if (++ytdlpFailures >= 3) { ytdlpCooldown = Date.now() + 60_000; ytdlpFailures = 0; }
-        console.warn(`[yt-dlp] exit ${result.code}: ${e.slice(0, 100)}`);
-      }
-      return null;
+    if ((err as Error)?.name !== "AbortError") {
+      lastError = "stream_failed";
+      console.warn(`[innertube] stream error: ${String(err).slice(0, 80)}`);
     }
-
-    const info = await Deno.stat(path);
-    if (!info.isFile || info.size < 1024) return null;
-
-    const file = await Deno.open(path, { read: true });
-    const reader = file.readable.getReader();
-    const ownedDir = dir;
-    let cleaned = false;
-    const cleanup = async () => {
-      if (cleaned) return; cleaned = true;
-      try { await Deno.remove(ownedDir, { recursive: true }); } catch { /* ok */ }
-    };
-
-    const body = new ReadableStream<Uint8Array>({
-      async pull(ctl) {
-        try {
-          const r = await reader.read();
-          if (r.done) { ctl.close(); await cleanup(); }
-          else ctl.enqueue(r.value);
-        } catch (e) { ctl.error(e); await cleanup(); }
-      },
-      async cancel(reason) {
-        try { await reader.cancel(reason); } finally { await cleanup(); }
-      },
-    });
-
-    handedOff = true;
-    ytdlpFailures = 0;
-    return {
-      response: new Response(body, {
-        headers: {
-          "content-type": type === "audio" ? "audio/mpeg" : "video/mp4",
-          "content-length": String(info.size),
-        },
-      }),
-      title: new TextDecoder().decode(result.stdout).trim().slice(0, 300) || id,
-    };
-  } catch (err) {
-    if (!signal.aborted) console.warn(`[yt-dlp] ${redact(String(err))}`);
-    return null;
-  } finally {
-    active--;
-    if (dir && !handedOff) try { await Deno.remove(dir, { recursive: true }); } catch { /* ok */ }
-  }
-}
-
-// ── Main export ───────────────────────────────────────────────────────────────
-
-export async function openInnertubeResponse(
-  id: string,
-  type: MediaType,
-  signal: AbortSignal,
-): Promise<{ response: Response; title: string } | null> {
-  if (!enabled() || !/^[\w-]{11}$/.test(id) || signal.aborted) return null;
-
-  active++;
-  try {
-    // Path 1: ytdl-core -- pure JS, no subprocess, no cookies, bot bypass built-in
-    const stream = await fromYtdlCore(id, type);
-    if (stream && !signal.aborted) {
-      const r = await urlToResponse(stream.url, stream.contentType, stream.title);
-      if (r) { lastError = null; return r; }
-    }
-
-    if (signal.aborted) return null;
-
-    // Path 2: yt-dlp subprocess (optional, may hit bot detection on Heroku)
-    if (active <= limit()) {
-      const r = await fromYtdlp(id, type, signal);
-      if (r) { lastError = null; return r; }
-    }
-
-    lastError = "all_failed";
     return null;
   } finally {
     active--;
@@ -250,8 +327,9 @@ export function getInnertubeStatus() {
     enabled: enabled(),
     active,
     concurrency: limit(),
-    cooldown_until: ytdlpCooldown || null,
-    provider: "ytdl-core+ytdlp",
+    cooldown_until: null,
+    provider: "innertube-no-pot",
+    clients: CLIENTS.map((c) => c.name),
     last_error: lastError,
   };
 }
