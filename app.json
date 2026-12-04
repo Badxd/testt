@@ -81,8 +81,18 @@
       "required": false
     },
     "ZEFRON_ENABLE_YOUTUBE_MEDIA": {
-      "description": "Enable authorized YouTube media retrieval (1=yes, 0=no).",
-      "value": "0",
+      "description": "Enable YouTube media download via yt-dlp. Set to 1 to enable (required for downloads).",
+      "value": "1",
+      "required": false
+    },
+    "MEDIA_MAX_MB": {
+      "description": "Max file size in MB per download. Keep under 150 on Heroku.",
+      "value": "100",
+      "required": false
+    },
+    "MEDIA_PROVIDER_CONCURRENCY": {
+      "description": "Max concurrent yt-dlp downloads. Keep at 2-3 on Heroku basic dyno.",
+      "value": "2",
       "required": false
     }
   },
