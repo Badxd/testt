@@ -1,15 +1,8 @@
 {
-  "name": "workspace",
-  "version": "1.0.0",
-  "description": "Zefron API - API-key audio/video downloads, YouTube Music search and lyrics",
-  "main": "index.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
-  },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "dependencies": {
-    "mongodb": "^7.7.0"
-  }
+  "name": "zefron-api",
+  "version": "3.1.0",
+  "description": "Zefron API — Deno app. Dependencies managed by deno.json not npm.",
+  "private": true,
+  "scripts": {},
+  "dependencies": {}
 }

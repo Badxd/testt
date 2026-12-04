@@ -9,3 +9,5 @@ data
 *.log
 deploy
 README.md
+package-lock.json
+test-innertube.ts
