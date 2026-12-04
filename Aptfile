@@ -1,3 +1,6 @@
 python3
 ffmpeg
 curl
+libpulse0
+libblas3
+liblapack3

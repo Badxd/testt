@@ -1,1 +1,1 @@
-web: deno run -A main.ts
+web: bash deploy/start.sh

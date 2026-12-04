@@ -8,12 +8,12 @@ export async function openInnertubeResponse(id: string, type: MediaType, signal:
   active++;
   try {
     const cmd = new Deno.Command(Deno.env.get("YTDLP_PATH") || "yt-dlp", {
-      args: ["--ignore-config", "--js-runtimes", "deno", "--no-playlist", "--no-warnings", "--socket-timeout", "12", "--retries", "0", "-f", type === "audio" ? "bestaudio" : "best", "--dump-single-json", `https://www.youtube.com/watch?v=${id}`],
+      args: ["--ignore-config", "--js-runtimes", "deno", "--no-playlist", "--socket-timeout", "12", "--retries", "0", "-f", type === "audio" ? "bestaudio" : "best", "--dump-single-json", `https://www.youtube.com/watch?v=${id}`],
       stdout: "piped", stderr: "piped", signal,
     });
     const result = await cmd.output();
     if (result.code !== 0) {
-      console.warn(`[yt-dlp] resolver exited with code ${result.code}`);
+      console.warn(`[yt-dlp] resolver exited with code ${result.code}: ${new TextDecoder().decode(result.stderr).replace(/https?:\/\/\S+/g, "[url]").slice(-1500)}`);
       throw new Error("resolver failed");
     }
     const data = JSON.parse(new TextDecoder().decode(result.stdout));
@@ -32,11 +32,13 @@ export async function openInnertubeResponse(id: string, type: MediaType, signal:
         const delay = raw ? (/^\d+$/.test(raw) ? Number(raw)*1000 : Date.parse(raw)-Date.now()) : 60000;
         cooldown = Date.now() + Math.max(60000, Number.isFinite(delay) ? delay : 60000);
       }
+      console.warn(`[yt-dlp] media response status=${res.status}, content-type=${res.headers.get("content-type") || "missing"}`);
       await res.body?.cancel(); throw new Error("media unavailable");
     }
     failures = 0;
     return {response:res, title:String(data.title || "")};
-  } catch {
+  } catch (err) {
+    if (!signal.aborted) console.warn(`[yt-dlp] ${err instanceof Error ? err.name : "unknown error"}`);
     if (!signal.aborted && ++failures >= 3) { cooldown = Math.max(cooldown, Date.now()+60000); failures = 0; }
     return null;
   } finally { active--; }
