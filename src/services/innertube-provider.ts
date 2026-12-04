@@ -9,7 +9,7 @@
  */
 
 // deno-lint-ignore-file no-explicit-any
-import ytdl from "npm:@ybd-project/ytdl-core@6.0.7";
+import { getInfo, filterFormats, chooseFormat } from "npm:@ybd-project/ytdl-core@6.0.7";
 
 export type MediaType = "audio" | "video";
 
@@ -30,40 +30,36 @@ async function fromYtdlCore(
   try {
     const url = `https://www.youtube.com/watch?v=${id}`;
 
-    const info = await ytdl.getInfo(url, {
-      // Android client -- most reliable for direct stream URLs without cookies
+    const info = await getInfo(url, {
       playerClients: ["ANDROID", "IOS", "TV_EMBEDDED"],
-    });
+    } as Record<string, unknown>);
 
-    const title = info.videoDetails?.title ?? id;
+    const title: string = (info as any).videoDetails?.title ?? id;
+    const allFormats: any[] = (info as any).formats ?? [];
 
     if (type === "audio") {
-      // Audio only -- best bitrate
-      const formats = ytdl.filterFormats(info.formats, "audioonly");
+      const formats = filterFormats(allFormats, "audioonly");
       if (!formats.length) {
         console.warn(`[ytdl-core] no audio-only formats for ${id}`);
         return null;
       }
-      const best = ytdl.chooseFormat(formats, { quality: "highestaudio" });
+      const best = chooseFormat(formats, { quality: "highestaudio" }) as any;
       if (!best?.url) return null;
-
-      console.log(`[ytdl-core] audio ok: ${title.slice(0, 50)} (${best.mimeType})`);
+      console.log(`[ytdl-core] audio ok: ${title.slice(0, 50)}`);
       return {
         url: best.url,
         contentType: (best.mimeType ?? "audio/mp4").split(";")[0],
         title,
       };
     } else {
-      // Video -- prefer progressive (audio+video combined)
-      const formats = ytdl.filterFormats(info.formats, "audioandvideo");
+      const formats = filterFormats(allFormats, "audioandvideo");
       if (!formats.length) {
         console.warn(`[ytdl-core] no progressive formats for ${id}`);
         return null;
       }
-      const best = ytdl.chooseFormat(formats, { quality: "highestvideo" });
+      const best = chooseFormat(formats, { quality: "highestvideo" }) as any;
       if (!best?.url) return null;
-
-      console.log(`[ytdl-core] video ok: ${title.slice(0, 50)} (${best.mimeType})`);
+      console.log(`[ytdl-core] video ok: ${title.slice(0, 50)}`);
       return {
         url: best.url,
         contentType: (best.mimeType ?? "video/mp4").split(";")[0],
