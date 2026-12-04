@@ -11,6 +11,8 @@ import { YouTubeSearch } from "./src/services/youtube-search.ts";
 import { compressResponse, json, corsHeaders } from "./src/helpers/response.ts";
 import { html as uiHtml } from "./ui.ts";
 
+import { handlePlatform } from "./src/routes/platform.ts";
+
 // Routes
 import { handleSearch, handleSearchSuggestions, handleYTSearch } from "./src/routes/search.ts";
 import { handleContentRoutes } from "./src/routes/content.ts";
@@ -79,6 +81,9 @@ async function handleRequest(req: Request, ip: string): Promise<Response> {
         ...getMediaStats(),
       });
     }
+
+    const platformResponse = await handlePlatform(req, pathname, searchParams, ip);
+    if (platformResponse) return platformResponse;
 
     // ─── Search ─────────────────────────────────────────────
     if (pathname === "/api/search") return await handleSearch(req, searchParams, ytmusic, youtubeSearch);
@@ -171,8 +176,9 @@ const HOST = Deno.env.get("HOST") || "0.0.0.0";
 console.log(`Zefron API v${VERSION} listening on http://${HOST}:${PORT}`);
 const server = Deno.serve({ port: PORT, hostname: HOST }, handler);
 void loadBlocklist();
-warmUpMtproto();
 startTelegramBot(ytmusic);
+if (!Deno.env.get("MONGODB_URI")?.trim()) console.warn("MONGODB_URI missing: API key issuance unavailable");
+try { warmUpMtproto(); } catch { console.warn("MTProto warmup failed"); }
 
 // systemd / Docker send SIGTERM on stop or restart, Ctrl+C sends SIGINT:
 // stop taking new work, save the usage counters, then exit.

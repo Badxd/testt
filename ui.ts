@@ -151,7 +151,7 @@ export const html = `<!DOCTYPE html>
           <div class="api-item"><span class="method">30d</span><span class="path">Validity</span><span class="desc">Key expires after 30 days (401 api_key_expired) — generate a new one from the bot</span></div>
           <div class="api-item"><span class="method">1000</span><span class="path">Daily limit</span><span class="desc">Free: 1000 downloads/day (429 daily_limit_reached). Owner: unlimited</span></div>
           <div class="api-item"><span class="method">ms</span><span class="path">X-Response-Time-Ms</span><span class="desc">Milliseconds in every response; X-Cache = HIT-RAM / HIT-DISK / HIT-TELEGRAM / MISS</span></div>
-          <div class="api-item"><span class="method">MISS</span><span class="path">First request</span><span class="desc">3 sources (Inflex, Alone, Ananya) race — the fastest wins; later requests are served instantly from cache</span></div>
+          <div class="api-item"><span class="method">MISS</span><span class="path">First request</span><span class="desc">Local media provider opens authorized media; later requests are served instantly from cache</span></div>
         </div>
       </div>
 

@@ -3,9 +3,7 @@
  *
  *   request ─► RAM ─► disk ─► (already downloading? wait) ─► Telegram ─► provider race
  *
- * Provider race: TeamInflex, AloneMusic and AnanyaXMusic are asked at the same
- * time and the first one that answers with usable media wins; the other two
- * are aborted. There are no other fallbacks.
+ * Cache misses use the local yt-dlp provider only.
  *
  * A cache miss is streamed to the user while the same bytes are written to
  * disk (stream "tee"), then uploaded to the Telegram cache channel in the
@@ -13,7 +11,7 @@
  */
 import { getDb } from "./db.ts";
 import { mtDownloadStream, mtprotoEnabled, mtUpload } from "./mtproto.ts";
-import { getInnertubeStatus, openInnertubeResponse } from "./innertube-provider.ts";
+import { openInnertubeResponse } from "./innertube-provider.ts";
 
 export type MediaType = "audio" | "video";
 
@@ -49,6 +47,7 @@ export function parseVideoId(input: string): string | null {
   if (/^[A-Za-z0-9_-]{11}$/.test(value)) return value;
   try {
     const url = new URL(value);
+    if (url.protocol !== "https:" || !["youtu.be", "youtube.com", "www.youtube.com", "music.youtube.com", "m.youtube.com"].includes(url.hostname)) return null;
     const id = url.hostname === "youtu.be"
       ? url.pathname.slice(1).split("/")[0]
       : url.searchParams.get("v") || url.pathname.match(/\/(?:shorts|embed|live)\/([^/?]+)/)?.[1];
@@ -122,131 +121,7 @@ function usable(res: Response): boolean {
   return Boolean(res.body);
 }
 
-const baseUrl = (name: string, fallback: string) => env(name, fallback).replace(/\/+$/, "");
-const watchUrl = (id: string) => `https://www.youtube.com/watch?v=${id}`;
-
-type Provider = {
-  name: string;
-  enabled: boolean;
-  types: MediaType[];
-  open(id: string, type: MediaType, signal: AbortSignal): Promise<Opened | null>;
-};
-
-/** TeamInflex: POST /download {url,type} + X-API-KEY  ->  { stream_url } */
-const INFLEX_URL = baseUrl("TEAMINFLEX_API_URL", "http://187.127.120.51");
-const INFLEX_KEY = env("TEAMINFLEX_API_KEY");
-async function openInflex(id: string, type: MediaType, signal: AbortSignal): Promise<Opened | null> {
-  const api = await fetch(`${INFLEX_URL}/download`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "Accept": "application/json", "X-API-KEY": INFLEX_KEY },
-    body: JSON.stringify({ url: watchUrl(id), type }),
-    signal: AbortSignal.any([signal, AbortSignal.timeout(RACE_TIMEOUT_MS)]),
-  });
-  if (!api.ok) {
-    await api.body?.cancel();
-    return null;
-  }
-  const data = await api.json();
-  const streamUrl = typeof data?.stream_url === "string" ? data.stream_url : "";
-  if (!streamUrl) return null;
-  const media = new URL(streamUrl, INFLEX_URL);
-  if (media.protocol !== "https:" && media.protocol !== "http:") return null;
-  const sameOrigin = media.origin === new URL(INFLEX_URL).origin;
-  const res = await fetchHeaders(media.toString(), {
-    headers: { "User-Agent": UA, "Accept": "*/*", ...(sameOrigin ? { "X-API-KEY": INFLEX_KEY } : {}) },
-  }, RACE_TIMEOUT_MS, signal);
-  if (!usable(res)) {
-    await res.body?.cancel();
-    return null;
-  }
-  return { response: res, title: String(data?.title || "") };
-}
-
-/** "GET + query" providers: answer is either the media itself or JSON holding a stream URL. */
-type GetApi = {
-  name: string;
-  base: string;
-  key: string;
-  path: string;
-  urlParam: string;
-  keyParam: string;
-  types: MediaType[];
-  extra?: (type: MediaType) => Record<string, string>;
-};
-
-async function openGetApi(api: GetApi, id: string, type: MediaType, signal: AbortSignal): Promise<Opened | null> {
-  const params = new URLSearchParams({
-    [api.urlParam]: watchUrl(id),
-    [api.keyParam]: api.key,
-    ...(api.extra?.(type) ?? {}),
-  });
-  const headers = { "User-Agent": UA, "Accept": "*/*" };
-  const first = await fetchHeaders(`${api.base}${api.path}?${params}`, { headers }, RACE_TIMEOUT_MS, signal);
-  const ct = (first.headers.get("content-type") || "").toLowerCase();
-  if (!ct.includes("json")) {
-    if (!usable(first)) {
-      await first.body?.cancel();
-      return null;
-    }
-    return { response: first, title: "" };
-  }
-  if (!first.ok) {
-    await first.body?.cancel();
-    return null;
-  }
-  const data = await withTimeout(first.json(), 10_000);
-  const streamUrl = [data?.stream_url, data?.download_url, data?.url, data?.link]
-    .find((v) => typeof v === "string" && v) as string | undefined;
-  if (!streamUrl) return null;
-  const media = new URL(streamUrl, api.base);
-  if (media.protocol !== "https:" && media.protocol !== "http:") return null;
-  const res = await fetchHeaders(media.toString(), { headers }, RACE_TIMEOUT_MS, signal);
-  if (!usable(res)) {
-    await res.body?.cancel();
-    return null;
-  }
-  return { response: res, title: String(data?.title || "") };
-}
-
-// AloneMusic: GET /download?query=<url>&dl_type=audio|video&api_key=KEY
-const ALONE: GetApi = {
-  name: "alonemusic",
-  base: baseUrl("ALONEMUSIC_API_URL", "https://api.riteshyt.in"),
-  key: env("ALONEMUSIC_API_KEY"),
-  path: "/download",
-  urlParam: "query",
-  keyParam: "api_key",
-  types: ["audio", "video"],
-  extra: (type) => ({ dl_type: type }),
-};
-// AnanyaXMusic: GET /audio?url=<url>&key=KEY   (audio only)
-const ANANYA: GetApi = {
-  name: "ananyaxmusic",
-  base: baseUrl("ANANYAXMUSIC_API_URL", "https://ananyaxmusic-h-2fcc6ccbfb4f.herokuapp.com"),
-  key: env("ANANYAXMUSIC_API_KEY"),
-  path: "/audio",
-  urlParam: "url",
-  keyParam: "key",
-  types: ["audio"],
-};
-
-const PROVIDERS: Provider[] = [
-  // ── Innertube: always on, no API key, no cookies, no proxy ──
-  // Android client first, PO-token web client as its own fallback.
-  // Listed FIRST so it wins the race when third-party APIs are dead.
-  {
-    name: "innertube-android",
-    enabled: true,
-    types: ["audio", "video"],
-    open: (id: string, type: MediaType, signal: AbortSignal) =>
-      openInnertubeResponse(id, type, signal),
-  },
-
-  // ── Third-party APIs (raced in parallel alongside innertube) ──
-  { name: "teaminflex", enabled: Boolean(INFLEX_KEY), types: ["audio", "video"], open: openInflex },
-  { name: "alonemusic", enabled: Boolean(ALONE.key), types: ALONE.types, open: (i, t, s) => openGetApi(ALONE, i, t, s) },
-  { name: "ananyaxmusic", enabled: Boolean(ANANYA.key), types: ANANYA.types, open: (i, t, s) => openGetApi(ANANYA, i, t, s) },
-];
+const PROVIDERS = [{ name: "native-ytdlp", enabled: env("ZEFRON_ENABLE_YOUTUBE_MEDIA") === "1", types: ["audio", "video"] as MediaType[], open: openInnertubeResponse }];
 
 const providerStats = new Map<string, { wins: number; fails: number; winMs: number }>();
 const statOf = (name: string) => {
@@ -255,36 +130,16 @@ const statOf = (name: string) => {
   return s;
 };
 
-/** First provider with usable media headers wins; the rest are aborted. */
+/** Single local provider; no public downloader fallback. */
 async function raceProviders(id: string, type: MediaType, parent?: AbortSignal): Promise<(Opened & { provider: string; ms: number }) | null> {
-  const list = PROVIDERS.filter((p) => p.enabled && p.types.includes(type));
-  if (!list.length) return null;
-  const ctl = new AbortController();
-  parent?.addEventListener("abort", () => ctl.abort(), { once: true });
-  const startedAt = Date.now();
-
-  return await new Promise((resolve) => {
-    let pending = list.length;
-    let settled = false;
-    for (const p of list) {
-      p.open(id, type, ctl.signal).catch(() => null).then((opened) => {
-        pending--;
-        if (opened && !settled) {
-          settled = true;
-          const ms = Date.now() - startedAt;
-          const s = statOf(p.name);
-          s.wins++;
-          s.winMs += ms;
-          ctl.abort(); // stop the slower providers
-          resolve({ ...opened, provider: p.name, ms });
-          return;
-        }
-        if (opened) void opened.response.body?.cancel().catch(() => {}); // lost the race
-        else if (!settled) statOf(p.name).fails++; // aborted losers are not failures
-        if (pending === 0 && !settled) resolve(null);
-      });
-    }
-  });
+  const p = PROVIDERS[0];
+  const started = Date.now();
+  const signal = AbortSignal.any([AbortSignal.timeout(RACE_TIMEOUT_MS), ...(parent ? [parent] : [])]);
+  const opened = await p.open(id, type, signal).catch(() => null);
+  const stat = statOf(p.name);
+  if (!opened || !usable(opened.response)) { stat.fails++; await opened?.response.body?.cancel(); return null; }
+  const ms = Date.now() - started; stat.wins++; stat.winMs += ms;
+  return { ...opened, provider: p.name, ms };
 }
 
 // ─── RAM cache (small audio files) ──────────────────────────

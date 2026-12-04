@@ -12,7 +12,7 @@
 |---|---|
 | 🔑 **API-key only downloads** | `/download` needs a personal key. No public stream / proxy / download endpoints |
 | 🎵🎬 **Audio and video** | `type=audio` (MP3/M4A) or `type=video` (MP4) |
-| 🏁 **3-source race** | TeamInflex, AloneMusic and AnanyaXMusic are asked *at the same time*; the first usable answer wins, the others are cancelled. No other fallbacks |
+| Local provider | Self-hosted yt-dlp, bounded concurrency and cooldown |
 | ⚡ **4-level cache** | RAM → disk → Telegram channel → race. The first request is cached while it streams to the user |
 | 🆓 **Free plan** | 1000 downloads / day, key valid 30 days. **Owner = unlimited** |
 | 🤖 **Telegram bot** | type a **song name** and tap a result, or `/song`, `/video`, `/apikey`, `/usage`, `/help` |
@@ -72,7 +72,7 @@ Cached files support HTTP `Range` (seeking / resume).
 | `HIT-RAM` | hot small songs in memory | about 1 ms |
 | `HIT-DISK` | local disk cache | a few ms |
 | `HIT-TELEGRAM` | Telegram cache channel (files ≤ 20 MB), also copied to disk | tens to hundreds of ms |
-| `MISS` | first request: 3 sources race, bytes are streamed to you *and* cached | time of the fastest source |
+| `MISS` | first request: local provider opens media, bytes are streamed to you *and* cached | time of the fastest source |
 
 \*Typical orders of magnitude, they depend on your host. Measure your own: `GET /health` shows `avg_win_ms` per source and every response has `X-Response-Time-Ms`. Several users asking for the same new song at once share **one** download.
 
@@ -131,13 +131,7 @@ Each delivery shows its speed, e.g. `Zefron • ⚡ 140 ms • cached • 873 ba
 
 ## Sources
 
-| Source | Audio | Video |
-|---|:--:|:--:|
-| TeamInflex (`TEAMINFLEX_API_KEY`) | ✅ | ✅ |
-| AloneMusic (`ALONEMUSIC_API_KEY`) | ✅ | ✅ |
-| AnanyaXMusic (`ANANYAXMUSIC_API_KEY`) | ✅ | – |
-
-Only sources with a key set take part. Video races TeamInflex and AloneMusic. Yuki, Piped/Invidious, yt-dlp, InnerTube, cookies and Google Drive were removed.
+Local yt-dlp only, opt-in with `ZEFRON_ENABLE_YOUTUBE_MEDIA=1` for authorized media. No public downloader API fallback. Upstream restrictions can still prevent downloads. See `UPGRADE.md` for new platform and SDK instructions.
 
 ## Other endpoints (no key needed)
 
@@ -159,7 +153,7 @@ deno task start          # http://localhost:8000
 ```
 
 1. Create two Telegram bots (cache bot and user bot) and a channel; make **both bots admins** of the channel.
-2. Set `MONGODB_URI`, the two tokens, `TELEGRAM_CACHE_CHANNEL_ID`, at least one source key and `OWNER_ID` (your Telegram user ID).
+2. Set `MONGODB_URI`, the two tokens, `TELEGRAM_CACHE_CHANNEL_ID`, `OWNER_ID` (your Telegram user ID).
 3. Set `API_BASE_URL` so the bot prints your real download URL.
 
 See [`.env.example`](.env.example) for every setting.

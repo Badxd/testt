@@ -39,8 +39,15 @@ function channelId(): string | undefined {
 function buildConfig(tokenName: string): BotConfig | null {
   const token = Deno.env.get(tokenName)?.trim();
   const channel = channelId();
-  if (!token || !channel) return null;
-  return { token, channelId: channel, adminChatId: Deno.env.get("TELEGRAM_ADMIN_CHAT_ID")?.trim() || undefined };
+  if (!token) {
+    console.warn(`Telegram: ${tokenName} missing; bot disabled`);
+    return null;
+  }
+  if (!channel) {
+    console.warn("Telegram cache channel missing; media delivery disabled");
+    if (tokenName === "TELEGRAM_BOT_TOKEN") return null;
+  }
+  return { token, channelId: channel || "", adminChatId: Deno.env.get("TELEGRAM_ADMIN_CHAT_ID")?.trim() || undefined };
 }
 const config = () => buildConfig("TELEGRAM_BOT_TOKEN");
 const outputConfig = () => buildConfig("TELEGRAM_OUTPUT_BOT_TOKEN");
@@ -63,8 +70,14 @@ async function telegramApi(
       signal: requestSignal,
     });
     const data = await response.json().catch(() => null);
+    if (!data?.ok) {
+      const code = Number(data?.error_code || response.status);
+      const hint = code === 409 ? " (another polling instance or active webhook)" : code === 401 ? " (invalid bot token)" : code === 429 ? " (rate limited)" : "";
+      console.warn(`Telegram ${method} failed: HTTP ${code}${hint}`);
+    }
     return data?.ok ? data.result : null;
   } catch {
+    if (!signal?.aborted) console.warn(`Telegram ${method}: network error or timeout`);
     return null;
   }
 }
@@ -411,6 +424,10 @@ async function deliver(
   videoId: string,
   type: MediaType,
 ): Promise<void> {
+  if (!channel) {
+    await sendMessage(token, chatId, "Media delivery is not configured. API keys are still available.");
+    return;
+  }
   const jobKey = `${chatId}:${type}:${videoId}`;
   if (deliveryJobs.has(jobKey)) {
     await sendMessage(token, chatId, t("busy"));
@@ -776,6 +793,12 @@ async function poll(current: BotConfig, role: "input" | "output", controller: Ab
   let offset = botOffsets.get(role) ?? 0;
   let failures = 0;
   console.log(`Telegram ${role} bot enabled`);
+  const identity = await telegramApi(current.token, "getMe", {}, 15_000, controller.signal);
+  if (controller.signal.aborted) return;
+  if (identity) console.log(`Telegram ${role} authenticated`);
+  const webhook = await telegramApi(current.token, "getWebhookInfo", {}, 15_000, controller.signal);
+  if (controller.signal.aborted) return;
+  if (webhook?.url) console.warn(`Telegram ${role}: active webhook must be removed before polling`);
   if (role === "output") void registerCommands(current.token);
   while (!controller.signal.aborted) {
     const updates = await telegramApi(current.token, "getUpdates", {
@@ -804,7 +827,12 @@ async function poll(current: BotConfig, role: "input" | "output", controller: Ab
 function startConfiguredTelegramBots(): void {
   for (const controller of botControllers.values()) controller.abort();
   botControllers.clear();
-  for (const [role, current] of [["input", config()], ["output", outputConfig()]] as const) {
+  const input = config();
+  const output = outputConfig();
+  if (input && output && input.token === output.token) {
+    console.warn("Telegram: identical tokens; starting output polling only to avoid conflict");
+  }
+  for (const [role, current] of [["input", input && output && input.token === output.token ? null : input], ["output", output]] as const) {
     if (!current) continue;
     const controller = new AbortController();
     botControllers.set(role, controller);

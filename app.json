@@ -1,10 +1,16 @@
 {
   "name": "Zefron API",
-  "description": "YouTube Music API — cookies-free audio/video download, Telegram bot cache, MongoDB quota. yt-dlp powered.",
-  "keywords": ["youtube", "music", "telegram", "deno", "api", "yt-dlp"],
+  "description": "ZEFRON multi-platform API with container-installed yt-dlp and FFmpeg.",
+  "keywords": [
+    "youtube",
+    "music",
+    "telegram",
+    "deno",
+    "api",
+    "yt-dlp"
+  ],
   "repository": "https://github.com/YOUR_USERNAME/YTAPIBADX",
   "stack": "container",
-
   "env": {
     "MONGODB_URI": {
       "description": "MongoDB connection string. Free tier: https://mongodb.com/atlas",
@@ -23,11 +29,11 @@
       "required": true
     },
     "OWNER_ID": {
-      "description": "Your Telegram user ID — comma-separated for multiple owners. Owner = unlimited downloads.",
+      "description": "Your Telegram user ID \u2014 comma-separated for multiple owners. Owner = unlimited downloads.",
       "required": true
     },
     "KEY_ENC_SECRET": {
-      "description": "32-byte hex secret for encrypting API keys. Generate: openssl rand -hex 32. Keep a backup — if lost, existing keys stop displaying (users regenerate once).",
+      "description": "32-byte hex secret for encrypting API keys. Generate: openssl rand -hex 32. Keep a backup \u2014 if lost, existing keys stop displaying (users regenerate once).",
       "generator": "secret",
       "required": true
     },
@@ -37,28 +43,16 @@
       "value": ""
     },
     "TRUST_PROXY": {
-      "description": "Must be 1 on Heroku — the router adds X-Forwarded-For. Required for correct per-IP rate limiting.",
+      "description": "Must be 1 on Heroku \u2014 the router adds X-Forwarded-For. Required for correct per-IP rate limiting.",
       "value": "1",
       "required": true
     },
-    "TEAMINFLEX_API_KEY": {
-      "description": "Optional extra audio/video source. Leave blank to use only yt-dlp.",
-      "required": false
-    },
-    "ALONEMUSIC_API_KEY": {
-      "description": "Optional extra audio/video source.",
-      "required": false
-    },
-    "ANANYAXMUSIC_API_KEY": {
-      "description": "Optional extra audio source.",
-      "required": false
-    },
     "TELEGRAM_API_ID": {
-      "description": "Optional. From https://my.telegram.org — enables MTProto for files > 50 MB.",
+      "description": "Optional. From https://my.telegram.org \u2014 enables MTProto for files > 50 MB.",
       "required": false
     },
     "TELEGRAM_API_HASH": {
-      "description": "Optional. From https://my.telegram.org — enables MTProto for files > 50 MB.",
+      "description": "Optional. From https://my.telegram.org \u2014 enables MTProto for files > 50 MB.",
       "required": false
     },
     "DAILY_LIMIT": {
@@ -72,7 +66,7 @@
       "required": false
     },
     "MEDIA_CACHE_MAX_MB": {
-      "description": "Disk cache size MB. Heroku ephemeral disk resets on dyno restart — set to 0 to disable disk cache and rely on Telegram cache only.",
+      "description": "Disk cache size MB. Heroku ephemeral disk resets on dyno restart \u2014 set to 0 to disable disk cache and rely on Telegram cache only.",
       "value": "0",
       "required": false
     },
@@ -85,17 +79,20 @@
       "description": "Max ms to wait for any provider. yt-dlp can take 20-30s on cold start.",
       "value": "60000",
       "required": false
+    },
+    "ZEFRON_ENABLE_YOUTUBE_MEDIA": {
+      "description": "Enable authorized YouTube media retrieval (1=yes, 0=no).",
+      "value": "0",
+      "required": false
     }
   },
-
   "formation": {
     "web": {
       "quantity": 1,
       "size": "basic"
     }
   },
-
   "addons": [],
   "buildpacks": [],
-  "success_url": "/health"
+  "success_url": "/healthz"
 }

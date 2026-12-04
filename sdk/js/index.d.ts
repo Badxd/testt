@@ -1,0 +1,1 @@
+export class ZefronClient { constructor(baseUrl:string,apiKey?:string); health():Promise<unknown>; search(q:string):Promise<unknown>; info(url:string):Promise<unknown>; platforms():Promise<unknown>; usage():Promise<unknown>; lyrics(title:string,artist:string):Promise<unknown>; download(url:string,type?:"audio"|"video"):Promise<Response>; }

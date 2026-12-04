@@ -1,0 +1,2 @@
+const assert=require('node:assert/strict'); const {ZefronClient}=require('./index');
+(async()=>{global.fetch=async(url,opts)=>{assert.equal(url.pathname,'/api/v1/info');assert.equal(url.searchParams.get('url'),'https://soundcloud.com/a/b');assert.equal(opts.headers['X-API-Key'],'test');return new Response('{"ok":true}');};assert.deepEqual(await new ZefronClient('https://example.test','test').info('https://soundcloud.com/a/b'),{ok:true});console.log('JS SDK mock passed');})().catch(e=>{console.error(e);process.exitCode=1;});
