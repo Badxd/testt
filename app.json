@@ -1,7 +1,7 @@
 {
-  "name": "YTAPIBADX",
-  "description": "YouTube Music API with Innertube self-hosted provider, Telegram bot, and multi-source audio/video download.",
-  "keywords": ["youtube", "music", "telegram", "deno", "api"],
+  "name": "Zefron API",
+  "description": "YouTube Music API — cookies-free audio/video download, Telegram bot cache, MongoDB quota. yt-dlp powered.",
+  "keywords": ["youtube", "music", "telegram", "deno", "api", "yt-dlp"],
   "repository": "https://github.com/YOUR_USERNAME/YTAPIBADX",
   "stack": "container",
 
@@ -15,19 +15,19 @@
       "required": true
     },
     "TELEGRAM_OUTPUT_BOT_TOKEN": {
-      "description": "User-facing bot token from @BotFather. Handles /start, search, /song commands.",
+      "description": "User-facing bot token from @BotFather. Handles /start, search, /apikey, /song.",
       "required": true
     },
     "TELEGRAM_CACHE_CHANNEL_ID": {
-      "description": "Channel ID where both bots are admins. Used to cache downloaded media (e.g. -1001234567890).",
+      "description": "Channel ID where both bots are admins (e.g. -1001234567890).",
       "required": true
     },
     "OWNER_ID": {
-      "description": "Your Telegram user ID (get it from @userinfobot). Comma-separated for multiple owners.",
+      "description": "Your Telegram user ID — comma-separated for multiple owners. Owner = unlimited downloads.",
       "required": true
     },
     "KEY_ENC_SECRET": {
-      "description": "32-byte hex secret for encrypting API keys in DB. Generate: openssl rand -hex 32",
+      "description": "32-byte hex secret for encrypting API keys. Generate: openssl rand -hex 32. Keep a backup — if lost, existing keys stop displaying (users regenerate once).",
       "generator": "secret",
       "required": true
     },
@@ -37,20 +37,20 @@
       "value": ""
     },
     "TRUST_PROXY": {
-      "description": "Set to 1 — Heroku router adds X-Forwarded-For. Required for correct rate limiting.",
+      "description": "Must be 1 on Heroku — the router adds X-Forwarded-For. Required for correct per-IP rate limiting.",
       "value": "1",
       "required": true
     },
     "TEAMINFLEX_API_KEY": {
-      "description": "Optional. TeamInflex API key for extra audio/video source. Leave blank to skip.",
+      "description": "Optional extra audio/video source. Leave blank to use only yt-dlp.",
       "required": false
     },
     "ALONEMUSIC_API_KEY": {
-      "description": "Optional. AloneMusic API key for extra audio/video source. Leave blank to skip.",
+      "description": "Optional extra audio/video source.",
       "required": false
     },
     "ANANYAXMUSIC_API_KEY": {
-      "description": "Optional. AnanyaXMusic API key for audio. Leave blank to skip.",
+      "description": "Optional extra audio source.",
       "required": false
     },
     "TELEGRAM_API_ID": {
@@ -61,19 +61,29 @@
       "description": "Optional. From https://my.telegram.org — enables MTProto for files > 50 MB.",
       "required": false
     },
+    "DAILY_LIMIT": {
+      "description": "Max downloads per user per day. 0 = unlimited (owner is always unlimited).",
+      "value": "1000",
+      "required": false
+    },
+    "KEY_TTL_DAYS": {
+      "description": "API key validity in days.",
+      "value": "30",
+      "required": false
+    },
     "MEDIA_CACHE_MAX_MB": {
-      "description": "Max disk cache size in MB. Heroku ephemeral filesystem resets on dyno restart — keep this low or use 0.",
-      "value": "256",
+      "description": "Disk cache size MB. Heroku ephemeral disk resets on dyno restart — set to 0 to disable disk cache and rely on Telegram cache only.",
+      "value": "0",
       "required": false
     },
     "RAM_CACHE_MB": {
-      "description": "RAM cache size in MB for small audio files.",
+      "description": "RAM cache size MB for small audio files.",
       "value": "64",
       "required": false
     },
-    "DAILY_LIMIT": {
-      "description": "Max downloads per API key per day. 0 = unlimited.",
-      "value": "500",
+    "RACE_TIMEOUT_MS": {
+      "description": "Max ms to wait for any provider. yt-dlp can take 20-30s on cold start.",
+      "value": "60000",
       "required": false
     }
   },
@@ -86,8 +96,6 @@
   },
 
   "addons": [],
-
   "buildpacks": [],
-
   "success_url": "/health"
 }

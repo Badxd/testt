@@ -1,1 +1,0 @@
-web: curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /tmp/yt-dlp && chmod +x /tmp/yt-dlp && deno run --allow-net --allow-env --allow-read --allow-write --allow-sys main.ts
