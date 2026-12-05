@@ -41,8 +41,6 @@ services:
   - key: KEY_TTL_DAYS
     value: "30"
   
-  Required environment variables
-  
   - key: MONGODB_URI
     sync: false
   
