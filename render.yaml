@@ -7,7 +7,6 @@ services:
   region: oregon
   dockerfilePath: ./Dockerfile
   dockerContext: .
-  
   healthCheckPath: /healthz
   
   envVars:
