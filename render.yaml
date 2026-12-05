@@ -61,9 +61,8 @@ services:
   
   - key: API_BASE_URL
     sync: false
-  
-  Optional Telegram MTProto settings
-  
+
+
   - key: TELEGRAM_API_ID
     sync: false
   
