@@ -271,6 +271,45 @@ async function getStream(
 
 // ── Main export ───────────────────────────────────────────────────────────────
 
+// ── Termux proxy path ─────────────────────────────────────────────────────────
+async function fromTermuxProxy(
+  id: string,
+  type: MediaType,
+  signal: AbortSignal,
+): Promise<{ response: Response; title: string } | null> {
+  const proxyUrl = Deno.env.get("MEDIA_PROXY_URL");
+  const proxySecret = Deno.env.get("MEDIA_PROXY_SECRET");
+  if (!proxyUrl || !proxySecret) return null;
+
+  try {
+    const url = `${proxyUrl}/fetch?id=${id}&type=${type}`;
+    console.log(`[proxy] trying Termux proxy for ${id}`);
+
+    const res = await fetch(url, {
+      headers: {
+        "X-Proxy-Secret": proxySecret,
+        "Accept": "*/*",
+      },
+      signal,
+    });
+
+    if (!res.ok) {
+      const err = await res.text();
+      console.warn(`[proxy] HTTP ${res.status}: ${err.slice(0, 100)}`);
+      return null;
+    }
+
+    const title = res.headers.get("X-Title") || id;
+    console.log(`[proxy] ok: ${title.slice(0, 50)}`);
+    return { response: res, title };
+  } catch (err) {
+    if ((err as Error)?.name !== "AbortError") {
+      console.warn(`[proxy] error: ${String(err).slice(0, 80)}`);
+    }
+    return null;
+  }
+}
+
 export async function openInnertubeResponse(
   id: string,
   type: MediaType,
@@ -280,6 +319,12 @@ export async function openInnertubeResponse(
 
   active++;
   try {
+    // Path 1: Termux proxy -- clean IP, full yt-dlp power
+    const proxy = await fromTermuxProxy(id, type, signal);
+    if (proxy) { lastError = null; return proxy; }
+
+    if (signal.aborted) return null;
+
     const stream = await getStream(id, type, signal);
     if (!stream || signal.aborted) return null;
 
@@ -323,12 +368,14 @@ export async function openInnertubeResponse(
 }
 
 export function getInnertubeStatus() {
+  const proxyUrl = Deno.env.get("MEDIA_PROXY_URL");
   return {
     enabled: enabled(),
     active,
     concurrency: limit(),
     cooldown_until: null,
-    provider: "innertube-no-pot",
+    provider: proxyUrl ? "termux-proxy+innertube" : "innertube-no-pot",
+    proxy_configured: !!proxyUrl,
     clients: CLIENTS.map((c) => c.name),
     last_error: lastError,
   };
