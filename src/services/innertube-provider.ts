@@ -286,56 +286,35 @@ async function fromTermuxProxy(
   if (!proxyUrl || !proxySecret) return null;
 
   try {
-    console.log(`[proxy] fetching URL from Termux for ${id}`);
+    console.log(`[proxy] fetching stream from Termux for ${id}`);
 
-    // Step 1: Get stream URL from Termux (yt-dlp --get-url, fast)
-    const metaRes = await fetch(`${proxyUrl}/fetch?id=${id}&type=${type}`, {
-      headers: { "X-Proxy-Secret": proxySecret, "Accept": "application/json" },
-      signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
-    });
-
-    if (!metaRes.ok) {
-      const err = await metaRes.text();
-      console.warn(`[proxy] meta HTTP ${metaRes.status}: ${err.slice(0, 100)}`);
-      return null;
-    }
-
-    const meta = await metaRes.json() as { url?: string; title?: string; error?: string };
-
-    if (!meta.url) {
-      console.warn(`[proxy] no URL in response: ${meta.error ?? "unknown"}`);
-      return null;
-    }
-
-    console.log(`[proxy] got URL, streaming: ${meta.title?.slice(0, 50)}`);
-
-    // Step 2: Stream directly from YouTube CDN URL
-    // Fresh AbortController -- not wired to race signal
-    const streamRes = await fetch(meta.url, {
+    // Termux downloads with its clean IP then streams to Heroku.
+    // No H12 timeout issue -- Heroku just pipes through, doesn't wait.
+    const streamRes = await fetch(`${proxyUrl}/fetch?id=${id}&type=${type}`, {
       headers: {
-        "User-Agent": "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
-        "Range": "bytes=0-",
-        "Accept": "*/*",
-        "Referer": "https://www.youtube.com/",
-        "Origin": "https://www.youtube.com",
+        "X-Proxy-Secret": proxySecret,
+        "Accept": type === "audio" ? "audio/*" : "video/*",
       },
-      signal: new AbortController().signal,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(90_000)]),
     });
 
-    if (!streamRes.ok && streamRes.status !== 206) {
-      console.warn(`[proxy] stream fetch HTTP ${streamRes.status}`);
-      await streamRes.body?.cancel();
+    if (!streamRes.ok) {
+      const err = await streamRes.text().catch(() => "");
+      console.warn(`[proxy] HTTP ${streamRes.status}: ${err.slice(0, 100)}`);
       return null;
     }
 
     const ct = (streamRes.headers.get("content-type") || "").toLowerCase();
-    if (ct.includes("html") || ct.includes("json") || ct.includes("mpegurl")) {
-      await streamRes.body?.cancel();
+    if (ct.includes("json") || ct.includes("html")) {
+      // Error response -- log and bail
+      const err = await streamRes.text().catch(() => "");
+      console.warn(`[proxy] unexpected content-type ${ct}: ${err.slice(0, 100)}`);
       return null;
     }
 
-    console.log(`[proxy] streaming ok for ${id}`);
-    return { response: streamRes, title: meta.title ?? id };
+    const title = streamRes.headers.get("X-Title") || id;
+    console.log(`[proxy] streaming ok: ${title.slice(0, 50)}`);
+    return { response: streamRes, title };
   } catch (err) {
     if ((err as Error)?.name !== "AbortError") {
       console.warn(`[proxy] error: ${String(err).slice(0, 100)}`);
