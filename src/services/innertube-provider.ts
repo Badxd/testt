@@ -272,6 +272,10 @@ async function getStream(
 // ── Main export ───────────────────────────────────────────────────────────────
 
 // ── Termux proxy path ─────────────────────────────────────────────────────────
+// Step 1: Ask Termux for direct stream URL (fast, ~5s)
+// Step 2: Heroku fetches stream URL directly -- bypasses H12 30s timeout
+// Termux only does yt-dlp URL extraction, not full download transfer
+
 async function fromTermuxProxy(
   id: string,
   type: MediaType,
@@ -282,29 +286,59 @@ async function fromTermuxProxy(
   if (!proxyUrl || !proxySecret) return null;
 
   try {
-    const url = `${proxyUrl}/fetch?id=${id}&type=${type}`;
-    console.log(`[proxy] trying Termux proxy for ${id}`);
+    console.log(`[proxy] fetching URL from Termux for ${id}`);
 
-    const res = await fetch(url, {
-      headers: {
-        "X-Proxy-Secret": proxySecret,
-        "Accept": "*/*",
-      },
-      signal,
+    // Step 1: Get stream URL from Termux (yt-dlp --get-url, fast)
+    const metaRes = await fetch(`${proxyUrl}/fetch?id=${id}&type=${type}`, {
+      headers: { "X-Proxy-Secret": proxySecret, "Accept": "application/json" },
+      signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
     });
 
-    if (!res.ok) {
-      const err = await res.text();
-      console.warn(`[proxy] HTTP ${res.status}: ${err.slice(0, 100)}`);
+    if (!metaRes.ok) {
+      const err = await metaRes.text();
+      console.warn(`[proxy] meta HTTP ${metaRes.status}: ${err.slice(0, 100)}`);
       return null;
     }
 
-    const title = res.headers.get("X-Title") || id;
-    console.log(`[proxy] ok: ${title.slice(0, 50)}`);
-    return { response: res, title };
+    const meta = await metaRes.json() as { url?: string; title?: string; error?: string };
+
+    if (!meta.url) {
+      console.warn(`[proxy] no URL in response: ${meta.error ?? "unknown"}`);
+      return null;
+    }
+
+    console.log(`[proxy] got URL, streaming: ${meta.title?.slice(0, 50)}`);
+
+    // Step 2: Stream directly from YouTube CDN URL
+    // Fresh AbortController -- not wired to race signal
+    const streamRes = await fetch(meta.url, {
+      headers: {
+        "User-Agent": "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+        "Range": "bytes=0-",
+        "Accept": "*/*",
+        "Referer": "https://www.youtube.com/",
+        "Origin": "https://www.youtube.com",
+      },
+      signal: new AbortController().signal,
+    });
+
+    if (!streamRes.ok && streamRes.status !== 206) {
+      console.warn(`[proxy] stream fetch HTTP ${streamRes.status}`);
+      await streamRes.body?.cancel();
+      return null;
+    }
+
+    const ct = (streamRes.headers.get("content-type") || "").toLowerCase();
+    if (ct.includes("html") || ct.includes("json") || ct.includes("mpegurl")) {
+      await streamRes.body?.cancel();
+      return null;
+    }
+
+    console.log(`[proxy] streaming ok for ${id}`);
+    return { response: streamRes, title: meta.title ?? id };
   } catch (err) {
     if ((err as Error)?.name !== "AbortError") {
-      console.warn(`[proxy] error: ${String(err).slice(0, 80)}`);
+      console.warn(`[proxy] error: ${String(err).slice(0, 100)}`);
     }
     return null;
   }
