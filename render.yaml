@@ -1,14 +1,12 @@
 services:
   - type: web
-    name: zefron-api
-    runtime: docker
-    dockerfilePath: ./Dockerfile
-    dockerContext: .
+    name: ZefronMusicAPI
+    env: docker
     plan: free
     region: oregon
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
 
-    # Render free tier sleeps after 15 min inactivity
-    # Upgrade to starter ($7/mo) for always-on
     healthCheckPath: /healthz
 
     disk:
@@ -21,12 +19,12 @@ services:
         value: "0.0.0.0"
       - key: TRUST_PROXY
         value: "1"
+      - key: ZEFRON_ENABLE_YOUTUBE_MEDIA
+        value: "1"
       - key: MEDIA_CACHE_DIR
         value: "/data/media-cache"
       - key: YTDLP_PATH
         value: "/opt/zefron-venv/bin/yt-dlp"
-      - key: ZEFRON_ENABLE_YOUTUBE_MEDIA
-        value: "1"
       - key: MEDIA_MAX_MB
         value: "150"
       - key: MEDIA_PROVIDER_CONCURRENCY
@@ -38,7 +36,7 @@ services:
       - key: KEY_TTL_DAYS
         value: "30"
 
-      # ── FILL THESE ──────────────────────────────────────
+      # ── FILL THESE ──
       - key: MONGODB_URI
         value: "**"
       - key: TELEGRAM_BOT_TOKEN
@@ -54,16 +52,8 @@ services:
       - key: API_BASE_URL
         value: "**"
 
-      # ── OPTIONAL ─────────────────────────────────────────
+      # ── OPTIONAL ──
       - key: TELEGRAM_API_ID
-        value: "**"
+        value: ""
       - key: TELEGRAM_API_HASH
-        value: "**"
-      - key: SPOTIFY_CLIENT_ID
-        value: ""
-      - key: SPOTIFY_CLIENT_SECRET
-        value: ""
-      - key: APPLE_MUSIC_TOKEN
-        value: ""
-      - key: SOUNDCLOUD_ACCESS_TOKEN
         value: ""
