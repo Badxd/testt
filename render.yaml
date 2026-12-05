@@ -1,59 +1,74 @@
 services:
-  - type: web
-    name: ZefronMusicAPI
-    env: docker
-    plan: free
-    region: oregon
-    dockerfilePath: ./Dockerfile
-    dockerContext: .
 
-    healthCheckPath: /healthz
-
-    disk:
-      name: zefron-data
-      mountPath: /data
-      sizeGB: 1
-
-    envVars:
-      - key: HOST
-        value: "0.0.0.0"
-      - key: TRUST_PROXY
-        value: "1"
-      - key: ZEFRON_ENABLE_YOUTUBE_MEDIA
-        value: "1"
-      - key: MEDIA_CACHE_DIR
-        value: "/data/media-cache"
-      - key: YTDLP_PATH
-        value: "/opt/zefron-venv/bin/yt-dlp"
-      - key: MEDIA_MAX_MB
-        value: "150"
-      - key: MEDIA_PROVIDER_CONCURRENCY
-        value: "3"
-      - key: RAM_CACHE_MB
-        value: "64"
-      - key: DAILY_LIMIT
-        value: "1000"
-      - key: KEY_TTL_DAYS
-        value: "30"
-
-      # ── FILL THESE ──
-      - key: MONGODB_URI
-        value: "**"
-      - key: TELEGRAM_BOT_TOKEN
-        value: "**"
-      - key: TELEGRAM_OUTPUT_BOT_TOKEN
-        value: "**"
-      - key: TELEGRAM_CACHE_CHANNEL_ID
-        value: "**"
-      - key: OWNER_ID
-        value: "**"
-      - key: KEY_ENC_SECRET
-        value: "**"
-      - key: API_BASE_URL
-        value: "**"
-
-      # ── OPTIONAL ──
-      - key: TELEGRAM_API_ID
-        value: ""
-      - key: TELEGRAM_API_HASH
-        value: ""
+- type: web
+  name: ZefronMusicAPI
+  env: docker
+  plan: free
+  region: oregon
+  dockerfilePath: ./Dockerfile
+  dockerContext: .
+  
+  healthCheckPath: /healthz
+  
+  envVars:
+  
+  - key: HOST
+    value: "0.0.0.0"
+  
+  - key: TRUST_PROXY
+    value: "1"
+  
+  - key: ZEFRON_ENABLE_YOUTUBE_MEDIA
+    value: "1"
+  
+  - key: MEDIA_CACHE_DIR
+    value: "/tmp/media-cache"
+  
+  - key: YTDLP_PATH
+    value: "/opt/zefron-venv/bin/yt-dlp"
+  
+  - key: MEDIA_MAX_MB
+    value: "150"
+  
+  - key: MEDIA_PROVIDER_CONCURRENCY
+    value: "3"
+  
+  - key: RAM_CACHE_MB
+    value: "64"
+  
+  - key: DAILY_LIMIT
+    value: "1000"
+  
+  - key: KEY_TTL_DAYS
+    value: "30"
+  
+  Required environment variables
+  
+  - key: MONGODB_URI
+    sync: false
+  
+  - key: TELEGRAM_BOT_TOKEN
+    sync: false
+  
+  - key: TELEGRAM_OUTPUT_BOT_TOKEN
+    sync: false
+  
+  - key: TELEGRAM_CACHE_CHANNEL_ID
+    sync: false
+  
+  - key: OWNER_ID
+    sync: false
+  
+  - key: KEY_ENC_SECRET
+    sync: false
+  
+  - key: API_BASE_URL
+    sync: false
+  
+  Optional Telegram MTProto settings
+  
+  - key: TELEGRAM_API_ID
+    sync: false
+  
+  - key: TELEGRAM_API_HASH
+    sync: false
